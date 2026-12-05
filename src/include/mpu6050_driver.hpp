@@ -300,7 +300,7 @@ struct PicoI2cConfig {
     i2c_inst_t* i2c = i2c0;
     uint8_t sda_pin = PICO_DEFAULT_I2C_SDA_PIN;
     uint8_t scl_pin = PICO_DEFAULT_I2C_SCL_PIN;
-    uint32_t baudrate_hz = 400'000U;
+    uint32_t baudrate_hz = 100'000U;
     uint32_t timeout_us = 10'000U;
     bool enable_pullups = true;
 
@@ -362,6 +362,7 @@ class PicoI2cHal {
             !IsValidI2cSclPin(config_.i2c, config_.scl_pin)) {
             return false;
         }
+        RecoverBus();
         i2c_init(config_.i2c, config_.baudrate_hz);
         gpio_set_function(config_.sda_pin, GPIO_FUNC_I2C);
         gpio_set_function(config_.scl_pin, GPIO_FUNC_I2C);
@@ -374,6 +375,26 @@ class PicoI2cHal {
         }
         initialized_ = true;
         return true;
+    }
+
+    // Release a slave holding SDA low after an interrupted transaction.
+    void RecoverBus() const {
+        gpio_init(config_.sda_pin);
+        gpio_init(config_.scl_pin);
+        gpio_set_dir(config_.sda_pin, GPIO_IN);
+        gpio_set_dir(config_.scl_pin, GPIO_OUT);
+        if (config_.enable_pullups) {
+            gpio_pull_up(config_.sda_pin);
+            gpio_pull_up(config_.scl_pin);
+        }
+        gpio_put(config_.scl_pin, true);
+        sleep_us(10U);
+        for (int i = 0; i < 9 && !gpio_get(config_.sda_pin); ++i) {
+            gpio_put(config_.scl_pin, false);
+            sleep_us(10U);
+            gpio_put(config_.scl_pin, true);
+            sleep_us(10U);
+        }
     }
 
     void Deinit() {
@@ -454,15 +475,16 @@ class Mpu6050 {
             }
         }
 
-        // Reset device, then wake up using X-gyro PLL for clock stability.
+        // Reset device (datasheet requires 100 ms), then wake up using X-gyro
+        // PLL.
         if (!hal_.WriteReg(config_.address, kRegPwrMgmt1, 0x80U)) {
             return false;
         }
-        hal_.DelayMs(50U);
+        hal_.DelayMs(100U);
         if (!hal_.WriteReg(config_.address, kRegPwrMgmt1, 0x01U)) {
             return false;
         }
-        hal_.DelayMs(10U);
+        hal_.DelayMs(20U);
 
         if (!hal_.WriteReg(config_.address, kRegConfig,
                            static_cast<uint8_t>(config_.dlpf) & 0x07U)) {
@@ -483,6 +505,24 @@ class Mpu6050 {
             return false;
         }
 
+        // Verify registers stuck (catches brownout/reset-timing/bus glitches).
+        uint8_t pwr_rb = 0x40U;
+        uint8_t gyro_rb = 0xFFU;
+        uint8_t accel_rb = 0xFFU;
+        if (!hal_.ReadRegs(config_.address, kRegPwrMgmt1, &pwr_rb, 1U) ||
+            (pwr_rb & 0x40U) != 0U) {
+            return false;
+        }
+        if (!hal_.ReadRegs(config_.address, kRegGyroConfig, &gyro_rb, 1U) ||
+            (gyro_rb & 0x18U) != gyro_cfg) {
+            return false;
+        }
+        if (!hal_.ReadRegs(config_.address, kRegAccelConfig, &accel_rb, 1U) ||
+            (accel_rb & 0x18U) != accel_cfg) {
+            return false;
+        }
+
+        zero_streak_ = 0U;
         initialized_ = true;
         return true;
     }
@@ -511,6 +551,23 @@ class Mpu6050 {
         if (!hal_.ReadRegs(config_.address, kRegAccelXoutH, buf.data(),
                            buf.size())) {
             return false;
+        }
+        bool all_zero = true;
+        for (uint8_t b : buf) {
+            if (b != 0U) {
+                all_zero = false;
+                break;
+            }
+        }
+        if (all_zero) {
+            if (zero_streak_ < 255U) {
+                ++zero_streak_;
+            }
+            if (zero_streak_ >= 3U) {
+                return false;
+            }
+        } else {
+            zero_streak_ = 0U;
         }
         auto to_i16 = [](uint8_t hi, uint8_t lo) -> int16_t {
             return static_cast<int16_t>((static_cast<uint16_t>(hi) << 8U) |
@@ -640,6 +697,7 @@ class Mpu6050 {
     I2cHal& hal_;
     Mpu6050Config config_{};
     Mpu6050Calibration calibration_{};
+    uint8_t zero_streak_ = 0U;
     bool initialized_ = false;
 };
 
@@ -1912,6 +1970,7 @@ class Mpu6050PositionTracker {
         has_last_tick_ = true;
 #endif
         ready_ = true;
+        consecutive_failures_ = 0U;
         return true;
     }
 
@@ -1923,8 +1982,12 @@ class Mpu6050PositionTracker {
         }
         ImuSample s{};
         if (!imu_.ReadScaled(&s, dt_s, true)) {
+            if (consecutive_failures_ < 255U) {
+                ++consecutive_failures_;
+            }
             return last_estimate_;
         }
+        consecutive_failures_ = 0U;
         last_sample_ = s;
         switch (mode_) {
             case TrackingMode::kWalkieTalkie:
@@ -1982,6 +2045,7 @@ class Mpu6050PositionTracker {
     void ResetPosition() { SetPosition({}); }
 
     bool IsReady() const { return ready_; }
+    uint8_t ConsecutiveFailures() const { return consecutive_failures_; }
     TrackingMode Mode() const { return mode_; }
     WalkiePoseMode PoseMode() const { return walkie_.PoseMode(); }
     const ImuSample& LastSample() const { return last_sample_; }
@@ -2013,6 +2077,7 @@ class Mpu6050PositionTracker {
     LeakyStrapdownTracker leaky_{};
     ImuSample last_sample_{};
     PositionEstimate last_estimate_{};
+    uint8_t consecutive_failures_ = 0U;
     bool ready_ = false;
 #if BHL_MPU6050_HAS_PICO_SDK
     absolute_time_t last_tick_{};

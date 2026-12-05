@@ -1,4 +1,4 @@
-.PHONY: all upload format format-check tidy check install-hooks
+.PHONY: all upload format format-check tidy check install-hooks test
 
 TARGET := bhl
 UF2 := build/$(TARGET).uf2
@@ -14,18 +14,21 @@ all:
 	cmake --build build
 
 upload: all
-	@if [ -x "$(PICOTOOL)" ] && "$(PICOTOOL)" help load >/dev/null 2>&1; then \
-		"$(PICOTOOL)" load -fx "$(UF2)"; \
+	@if [ -x "$(PICOTOOL)" ] && "$(PICOTOOL)" help load >/dev/null 2>&1 && "$(PICOTOOL)" load -fx "$(UF2)" 2>/dev/null; then \
+		exit 0; \
+	fi; \
+	RPI_MOUNT=$$(find /run/media /media /mnt -maxdepth 3 -type d -name "RPI-RP2" 2>/dev/null | head -n 1); \
+	if [ -z "$$RPI_MOUNT" ] && [ -e /dev/disk/by-label/RPI-RP2 ] && command -v udisksctl >/dev/null 2>&1; then \
+		udisksctl mount -b /dev/disk/by-label/RPI-RP2 >/dev/null 2>&1 || true; \
+		RPI_MOUNT=$$(find /run/media /media /mnt -maxdepth 3 -type d -name "RPI-RP2" 2>/dev/null | head -n 1); \
+	fi; \
+	if [ -n "$$RPI_MOUNT" ]; then \
+		echo "Copying $(UF2) to $$RPI_MOUNT..."; \
+		cp "$(UF2)" "$$RPI_MOUNT/"; \
 	else \
-		RPI_MOUNT=$$(find /run/media /media /mnt -maxdepth 2 -type d -name "RPI-RP2" 2>/dev/null | head -n 1); \
-		if [ -n "$$RPI_MOUNT" ]; then \
-			echo "Copying $(UF2) to $$RPI_MOUNT..."; \
-			cp "$(UF2)" "$$RPI_MOUNT/"; \
-		else \
-			echo "Error: picotool (with USB support) not found and no RPI-RP2 drive mounted." >&2; \
-			echo "Hold BOOTSEL while plugging in the Pico, or install picotool." >&2; \
-			exit 1; \
-		fi; \
+		echo "Error: picotool failed (check USB permissions/udev rules) and no RPI-RP2 drive could be mounted." >&2; \
+		echo "Hold BOOTSEL while plugging in the Pico, or add a udev rule for RP2040 USB (2e8a:0003)." >&2; \
+		exit 1; \
 	fi
 
 format:
@@ -47,6 +50,13 @@ ifneq ($(strip $(SRCS)),)
 endif
 
 check: format-check tidy
+
+test:
+	@mkdir -p build
+	g++ -std=c++17 -O2 -Wall -Wextra -Wconversion -Wshadow -Werror -Isrc/include tests/display_driver_test.cpp -o build/display_driver_test
+	./build/display_driver_test
+	g++ -std=c++17 -O2 -Wall -Wextra -Wconversion -Wshadow -Werror -Isrc/include tests/mpu6050_driver_test.cpp -o build/mpu6050_driver_test
+	./build/mpu6050_driver_test
 
 install-hooks:
 	chmod +x .githooks/pre-commit

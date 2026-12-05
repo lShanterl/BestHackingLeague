@@ -45,6 +45,6 @@
     "raspberry-pi-pico.ninjaPath": "${HOME}/.pico-sdk/ninja/v1.13.2/ninja",
     "clangd.arguments": [
         "--compile-commands-dir=${workspaceFolder}/build",
-        "--query-driver=/usr/bin/arm-none-eabi-*"
+        "--query-driver=/usr/bin/arm-none-eabi-*,/home/*/.pico-sdk/toolchain/*/bin/arm-none-eabi-*"
     ]
 }

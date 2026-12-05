@@ -3,18 +3,34 @@
         {
             "name": "Pico",
             "includePath": [
+                "${workspaceFolder}/build",
+                "${workspaceFolder}/build/generated/pico_base",
                 "${workspaceFolder}/**",
-                "${userHome}/.pico-sdk/sdk/2.3.1/**"
+                "${userHome}/.pico-sdk/sdk/2.3.1/src/rp2040/**",
+                "${userHome}/.pico-sdk/sdk/2.3.1/src/rp2_common/**",
+                "${userHome}/.pico-sdk/sdk/2.3.1/src/common/**",
+                "${userHome}/.pico-sdk/sdk/2.3.1/src/boards/include",
+                "${userHome}/.pico-sdk/sdk/2.3.1/lib/cyw43-driver/src",
+                "${userHome}/.pico-sdk/sdk/2.3.1/lib/tinyusb/src"
             ],
             "forcedInclude": [
-                "${workspaceFolder}/build/generated/pico_base/pico/config_autogen.h",
                 "${userHome}/.pico-sdk/sdk/2.3.1/src/common/pico_base_headers/include/pico.h"
             ],
-            "defines": [],
+            "defines": [
+                "PICO_RP2040=1",
+                "PICO_BOARD=\"pico_w\"",
+                "PICO_ON_DEVICE=1",
+                "PICO_32BIT=1",
+                "PICO_NO_HARDWARE=0",
+                "PICO_NO_FLASH=0",
+                "PICO_CYW43_ARCH_THREADSAFE_BACKGROUND=1",
+                "LIB_PICO_CYW43_ARCH=1",
+                "CYW43_LWIP=0"
+            ],
             "compilerPath": "${userHome}/.pico-sdk/toolchain/15_2_Rel1/bin/arm-none-eabi-gcc",
             "compileCommands": "${workspaceFolder}/build/compile_commands.json",
-            "cStandard": "c17",
-            "cppStandard": "c++14",
+            "cStandard": "c11",
+            "cppStandard": "c++17",
             "intelliSenseMode": "linux-gcc-arm"
         }
     ],

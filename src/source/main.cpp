@@ -44,7 +44,7 @@ ImuProbeResult TryInitImu(bhl::ImuTracker& imu) {
         // Accept standard 0x68 as well as common MPU-6050 clones (e.g.
         // 0x70-0x73, 0x98).
         cfg.verify_who_am_i = (who == 0x68U);
-        if (imu.InitAndCalibrate(bhl::TrackingMode::kWalkieTalkie, cfg)) {
+        if (imu.InitAndCalibrate(bhl::TrackingMode::kChestPdr, cfg)) {
             result.ok = true;
             return result;
         }
@@ -99,6 +99,8 @@ int main() {
     tft.DrawText(10, 36, "Calibrating MPU-6050...", bhl::color::kYellow,
                  bhl::color::kBlack, 2U);
 
+    std::printf("Hold sensor still ~1s for gyro calibration...\n");
+    std::fflush(stdout);
     bhl::ImuTracker imu;
     ImuProbeResult probe = TryInitImu(imu);
     PrintStatusBanner(probe);
@@ -122,7 +124,20 @@ int main() {
 
         if (probe.ok) {
             const auto est = imu.Step();
-            if ((tick % 20U) == 0U) {
+            if (imu.ConsecutiveFailures() >= 5U) {
+                std::printf(
+                    "[IMU] Read fault or sleep detected; re-initializing...\n");
+                std::fflush(stdout);
+                tft.DrawText(10, 36, "IMU: RECOVERING...     ",
+                             bhl::color::kYellow, bhl::color::kBlack, 2U);
+                probe = TryInitImu(imu);
+                PrintStatusBanner(probe);
+                tft.DrawText(10, 36,
+                             probe.ok ? "IMU: READY             "
+                                      : "IMU: ERROR (GP4/GP5)   ",
+                             probe.ok ? bhl::color::kGreen : bhl::color::kRed,
+                             bhl::color::kBlack, 2U);
+            } else if ((tick % 20U) == 0U) {
                 const auto& sample = imu.LastSample();
                 const float roll_deg = est.attitude.roll_rad * kRadToDeg;
                 const float pitch_deg = est.attitude.pitch_rad * kRadToDeg;

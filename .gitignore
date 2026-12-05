@@ -1,2 +1,9 @@
 build
 !.vscode/*
+bot/.env
+bot/data/
+bot/.venv/
+bot/__pycache__/
+**/__pycache__/
+*.pyc
+.pytest_cache/
