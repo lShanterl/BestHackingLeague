@@ -1,0 +1,27 @@
+---
+BasedOnStyle: Google
+
+# 4-space indentation (spaces only)
+IndentWidth: 4
+TabWidth: 4
+UseTab: Never
+
+# Google defaults to -1 (half of 2-space indent).
+# Use -2 to preserve Google's half-indent style, or -4 to align flush with class/struct.
+AccessModifierOffset: -2
+
+# Continuation and constructor initializer indents (Google already uses 4)
+ContinuationIndentWidth: 4
+ConstructorInitializerIndentWidth: 4
+
+# Google defaults to 80; consider 100 or 120 if 4-space nesting causes excessive wrapping.
+ColumnLimit: 80
+
+# Align switch case labels with switch (Google default is false; set true if preferred)
+IndentCaseLabels: true
+
+# Keep standard Google include sorting and pointer alignment (int* ptr)
+SortIncludes: CaseSensitive
+DerivePointerAlignment: false
+PointerAlignment: Left
+...
