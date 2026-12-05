@@ -10,7 +10,6 @@ pico_sdk_init()
 
 add_executable(ariadne_lora
     src/source/main.cpp
-    src/source/position.cpp
 )
 
 target_include_directories(ariadne_lora PRIVATE

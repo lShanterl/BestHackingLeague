@@ -37,7 +37,6 @@ pico_sdk_init()
 
 add_executable(bhl
         src/source/main.cpp
-        src/source/position.cpp
 )
 
 pico_set_program_name(bhl "bhl")
