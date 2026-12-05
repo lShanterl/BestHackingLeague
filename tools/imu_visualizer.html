@@ -1,0 +1,516 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>BHL IMU Movement Visualizer</title>
+  <style>
+    * { box-sizing: border-box; margin: 0; padding: 0; }
+    :root {
+      --bg: #0f1217;
+      --panel: #181c24;
+      --border: #282f3d;
+      --text: #e6edf3;
+      --muted: #8b949e;
+      --accent: #38bdf8;
+      --green: #22c55e;
+      --amber: #f59e0b;
+      --red: #ef4444;
+    }
+    body {
+      font-family: system-ui, -apple-system, "Segoe UI", Roboto, sans-serif;
+      background: var(--bg);
+      color: var(--text);
+      height: 100vh;
+      display: flex;
+      flex-direction: column;
+      overflow: hidden;
+    }
+    header {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 12px;
+      padding: 10px 16px;
+      background: var(--panel);
+      border-bottom: 1px solid var(--border);
+      flex-wrap: wrap;
+    }
+    .brand { display: flex; align-items: center; gap: 10px; font-weight: 700; font-size: 15px; }
+    .pill {
+      font-size: 12px;
+      font-weight: 600;
+      padding: 3px 10px;
+      border-radius: 999px;
+      background: #262c38;
+      color: var(--muted);
+      display: inline-flex;
+      align-items: center;
+      gap: 6px;
+    }
+    .dot { width: 8px; height: 8px; border-radius: 50%; background: var(--muted); }
+    .pill.live { color: #bbf7d0; background: rgba(34, 197, 94, 0.15); }
+    .pill.live .dot { background: var(--green); }
+    .pill.demo { color: #fde68a; background: rgba(245, 158, 11, 0.15); }
+    .pill.demo .dot { background: var(--amber); }
+
+    .controls { display: flex; gap: 8px; flex-wrap: wrap; }
+    button {
+      background: #262d3b;
+      color: var(--text);
+      border: 1px solid var(--border);
+      border-radius: 6px;
+      padding: 7px 12px;
+      font-size: 12px;
+      font-weight: 600;
+      cursor: pointer;
+    }
+    button:hover { background: #313a4c; }
+    button.primary { background: #0284c7; border-color: #0369a1; color: #fff; }
+    button.primary:hover { background: #0369a1; }
+
+    .banner {
+      display: none;
+      padding: 8px 16px;
+      background: rgba(245, 158, 11, 0.12);
+      border-bottom: 1px solid rgba(245, 158, 11, 0.35);
+      color: #fde68a;
+      font-size: 12px;
+    }
+    .banner code { background: rgba(0, 0, 0, 0.35); padding: 2px 6px; border-radius: 4px; }
+
+    .grid {
+      flex: 1;
+      display: grid;
+      grid-template-columns: 1.15fr 1fr;
+      gap: 10px;
+      padding: 10px;
+      min-height: 0;
+    }
+    .card {
+      background: var(--panel);
+      border: 1px solid var(--border);
+      border-radius: 10px;
+      display: flex;
+      flex-direction: column;
+      min-height: 0;
+      overflow: hidden;
+    }
+    .card-head {
+      padding: 8px 12px;
+      font-size: 12px;
+      font-weight: 700;
+      color: var(--muted);
+      text-transform: uppercase;
+      letter-spacing: 0.04em;
+      border-bottom: 1px solid var(--border);
+      display: flex;
+      justify-content: space-between;
+    }
+    canvas { width: 100%; height: 100%; display: block; }
+
+    .metrics {
+      display: grid;
+      grid-template-columns: repeat(5, minmax(0, 1fr));
+      gap: 8px;
+      padding: 0 10px 8px;
+    }
+    .metric {
+      background: var(--panel);
+      border: 1px solid var(--border);
+      border-radius: 8px;
+      padding: 8px 10px;
+    }
+    .metric-k { font-size: 11px; color: var(--muted); }
+    .metric-v { font-size: 15px; font-weight: 700; margin-top: 2px; font-variant-numeric: tabular-nums; }
+
+    .serial-box {
+      margin: 0 10px 10px;
+      background: #0b0d11;
+      border: 1px solid var(--border);
+      border-radius: 8px;
+      padding: 6px 10px;
+      font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
+      font-size: 11px;
+      color: #93c5fd;
+      height: 58px;
+      overflow-y: auto;
+      line-height: 1.4;
+    }
+    @media (max-width: 820px) {
+      .grid { grid-template-columns: 1fr; }
+      .metrics { grid-template-columns: repeat(2, 1fr); }
+    }
+  </style>
+</head>
+<body>
+  <header>
+    <div class="brand">
+      <span>BHL IMU Movement Visualizer</span>
+      <span class="pill" id="statusPill"><span class="dot"></span><span id="statusText">Disconnected</span></span>
+    </div>
+    <div class="controls">
+      <button class="primary" id="connectBtn">Connect Pico (USB Serial)</button>
+      <button id="demoBtn">Demo Walk</button>
+      <button id="resetBtn">Reset Trail</button>
+    </div>
+  </header>
+
+  <div class="banner" id="warnBanner"></div>
+
+  <main class="grid">
+    <section class="card">
+      <div class="card-head">
+        <span>2D Top-Down Trajectory (X / Y meters)</span>
+        <span id="altLabel">Z: +0.00 m</span>
+      </div>
+      <canvas id="mapCanvas"></canvas>
+    </section>
+
+    <section class="card">
+      <div class="card-head">
+        <span>3D Orientation (Roll / Pitch / Yaw)</span>
+        <span id="rpyLabel">R: 0.0° P: 0.0° Y: 0.0°</span>
+      </div>
+      <canvas id="imuCanvas"></canvas>
+    </section>
+  </main>
+
+  <section class="metrics">
+    <div class="metric"><div class="metric-k">Position (X, Y, Z)</div><div class="metric-v" id="mPos">0.00, 0.00, 0.00 m</div></div>
+    <div class="metric"><div class="metric-k">Steps / Distance</div><div class="metric-v" id="mSteps">0 / 0.00 m</div></div>
+    <div class="metric"><div class="metric-k">Attitude (R / P / Y)</div><div class="metric-v" id="mRpy">0.0°, 0.0°, 0.0°</div></div>
+    <div class="metric"><div class="metric-k">Accel (m/s²)</div><div class="metric-v" id="mAccel">0.00, 0.00, 9.81</div></div>
+    <div class="metric"><div class="metric-k">IMU Temp</div><div class="metric-v" id="mTemp">0.0 °C</div></div>
+  </section>
+
+  <div class="serial-box" id="serialLog">Waiting for /dev/ttyACM0 telemetry or click "Demo Walk"...</div>
+
+  <script>
+    const LINE_RE = /ax=([-\d.]+)\s+ay=([-\d.]+)\s+az=([-\d.]+)\s*\|\s*pos=\(([-\d.]+),([-\d.]+),([-\d.]+)\)\s+rpy=\(([-\d.]+),([-\d.]+),([-\d.]+)\)\s+steps=(\d+)\s+dist=([-\d.]+)\s+temp=([-\d.]+)C/;
+
+    const state = {
+      ax: 0, ay: 0, az: 9.81,
+      x: 0, y: 0, z: 0,
+      roll: 0, pitch: 0, yaw: 0,
+      steps: 0, dist: 0, temp: 0,
+      trail: [{ x: 0, y: 0 }],
+      demoTimer: null,
+      port: null,
+      reader: null,
+      logs: [],
+    };
+
+    const mapCanvas = document.getElementById("mapCanvas");
+    const imuCanvas = document.getElementById("imuCanvas");
+    const warnBanner = document.getElementById("warnBanner");
+
+    function setStatus(mode, label) {
+      const pill = document.getElementById("statusPill");
+      pill.className = "pill" + (mode ? " " + mode : "");
+      document.getElementById("statusText").textContent = label;
+    }
+
+    function addLog(line) {
+      state.logs.push(line);
+      if (state.logs.length > 30) state.logs.shift();
+      const box = document.getElementById("serialLog");
+      box.textContent = state.logs.join("\n");
+      box.scrollTop = box.scrollHeight;
+    }
+
+    function applyTelemetry(data) {
+      Object.assign(state, data);
+      const last = state.trail[state.trail.length - 1];
+      const dx = data.x - last.x;
+      const dy = data.y - last.y;
+      if (dx * dx + dy * dy > 0.0004) {
+        state.trail.push({ x: data.x, y: data.y });
+        if (state.trail.length > 2000) state.trail.shift();
+      }
+      document.getElementById("altLabel").textContent = `Z: ${data.z >= 0 ? "+" : ""}${data.z.toFixed(2)} m`;
+      document.getElementById("rpyLabel").textContent = `R: ${data.roll.toFixed(1)}° P: ${data.pitch.toFixed(1)}° Y: ${data.yaw.toFixed(1)}°`;
+      document.getElementById("mPos").textContent = `${data.x.toFixed(2)}, ${data.y.toFixed(2)}, ${data.z.toFixed(2)} m`;
+      document.getElementById("mSteps").textContent = `${data.steps} / ${data.dist.toFixed(2)} m`;
+      document.getElementById("mRpy").textContent = `${data.roll.toFixed(1)}°, ${data.pitch.toFixed(1)}°, ${data.yaw.toFixed(1)}°`;
+      document.getElementById("mAccel").textContent = `${data.ax.toFixed(2)}, ${data.ay.toFixed(2)}, ${data.az.toFixed(2)}`;
+      document.getElementById("mTemp").textContent = `${data.temp.toFixed(1)} °C`;
+    }
+
+    function parseSerialLine(raw) {
+      const line = raw.trim();
+      if (!line) return;
+      addLog(line);
+      const m = LINE_RE.exec(line);
+      if (!m) return;
+      applyTelemetry({
+        ax: parseFloat(m[1]), ay: parseFloat(m[2]), az: parseFloat(m[3]),
+        x: parseFloat(m[4]), y: parseFloat(m[5]), z: parseFloat(m[6]),
+        roll: parseFloat(m[7]), pitch: parseFloat(m[8]), yaw: parseFloat(m[9]),
+        steps: parseInt(m[10], 10), dist: parseFloat(m[11]), temp: parseFloat(m[12]),
+      });
+    }
+
+    function resizeCanvas(canvas) {
+      const rect = canvas.getBoundingClientRect();
+      const dpr = window.devicePixelRatio || 1;
+      const w = Math.max(1, Math.floor(rect.width * dpr));
+      const h = Math.max(1, Math.floor(rect.height * dpr));
+      if (canvas.width !== w || canvas.height !== h) {
+        canvas.width = w;
+        canvas.height = h;
+      }
+      const ctx = canvas.getContext("2d");
+      ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+      return { ctx, w: rect.width, h: rect.height };
+    }
+
+    function drawMap() {
+      const { ctx, w, h } = resizeCanvas(mapCanvas);
+      ctx.fillStyle = "#11151d";
+      ctx.fillRect(0, 0, w, h);
+
+      let maxAbs = 2.5;
+      for (const p of state.trail) {
+        maxAbs = Math.max(maxAbs, Math.abs(p.x) + 1.0, Math.abs(p.y) + 1.0);
+      }
+      const scale = Math.min(w, h) / (2.2 * maxAbs);
+      const cx = w / 2;
+      const cy = h / 2;
+      const toScreen = (x, y) => [cx + x * scale, cy - y * scale];
+
+      // 1-meter grid
+      ctx.strokeStyle = "#1e2533";
+      ctx.lineWidth = 1;
+      const stepPx = scale;
+      if (stepPx > 8) {
+        for (let gx = -Math.ceil(maxAbs); gx <= Math.ceil(maxAbs); gx++) {
+          const [sx] = toScreen(gx, 0);
+          ctx.beginPath(); ctx.moveTo(sx, 0); ctx.lineTo(sx, h); ctx.stroke();
+        }
+        for (let gy = -Math.ceil(maxAbs); gy <= Math.ceil(maxAbs); gy++) {
+          const [, sy] = toScreen(0, gy);
+          ctx.beginPath(); ctx.moveTo(0, sy); ctx.lineTo(w, sy); ctx.stroke();
+        }
+      }
+
+      // Origin axes
+      ctx.strokeStyle = "#334155";
+      ctx.beginPath(); ctx.moveTo(cx, 0); ctx.lineTo(cx, h); ctx.moveTo(0, cy); ctx.lineTo(w, cy); ctx.stroke();
+
+      // Trail
+      if (state.trail.length > 1) {
+        ctx.strokeStyle = "#38bdf8";
+        ctx.lineWidth = 2.5;
+        ctx.beginPath();
+        state.trail.forEach((p, i) => {
+          const [sx, sy] = toScreen(p.x, p.y);
+          if (i === 0) ctx.moveTo(sx, sy);
+          else ctx.lineTo(sx, sy);
+        });
+        ctx.stroke();
+      }
+
+      // Current position & yaw heading arrow
+      const [px, py] = toScreen(state.x, state.y);
+      const yawRad = (-state.yaw * Math.PI) / 180;
+      ctx.save();
+      ctx.translate(px, py);
+      ctx.rotate(yawRad);
+      ctx.fillStyle = "#22c55e";
+      ctx.beginPath();
+      ctx.moveTo(14, 0);
+      ctx.lineTo(-9, -8);
+      ctx.lineTo(-5, 0);
+      ctx.lineTo(-9, 8);
+      ctx.closePath();
+      ctx.fill();
+      ctx.restore();
+    }
+
+    function rotEuler(v, rollDeg, pitchDeg, yawDeg) {
+      const r = (rollDeg * Math.PI) / 180;
+      const p = (pitchDeg * Math.PI) / 180;
+      const y = (yawDeg * Math.PI) / 180;
+      let [vx, vy, vz] = v;
+      // Rx(roll)
+      let y1 = vy * Math.cos(r) - vz * Math.sin(r);
+      let z1 = vy * Math.sin(r) + vz * Math.cos(r);
+      vy = y1; vz = z1;
+      // Ry(pitch)
+      let x2 = vx * Math.cos(p) + vz * Math.sin(p);
+      let z2 = -vx * Math.sin(p) + vz * Math.cos(p);
+      vx = x2; vz = z2;
+      // Rz(yaw)
+      let x3 = vx * Math.cos(y) - vy * Math.sin(y);
+      let y3 = vx * Math.sin(y) + vy * Math.cos(y);
+      return [x3, y3, vz];
+    }
+
+    function projectCam(v, w, h) {
+      // Fixed isometric camera view
+      const camYaw = -0.65;
+      const camPitch = 0.45;
+      let [x, y, z] = v;
+      const x1 = x * Math.cos(camYaw) - y * Math.sin(camYaw);
+      const y1 = x * Math.sin(camYaw) + y * Math.cos(camYaw);
+      const y2 = y1 * Math.cos(camPitch) - z * Math.sin(camPitch);
+      const z2 = y1 * Math.sin(camPitch) + z * Math.cos(camPitch);
+      const dist = 5.0;
+      const f = Math.min(w, h) * 0.95 / (dist - y2 * 0.45);
+      return { sx: w / 2 + x1 * f, sy: h / 2 - z2 * f, depth: y2 };
+    }
+
+    function drawImu3D() {
+      const { ctx, w, h } = resizeCanvas(imuCanvas);
+      ctx.fillStyle = "#11151d";
+      ctx.fillRect(0, 0, w, h);
+
+      // Pico W board proportions
+      const hx = 1.25, hy = 0.55, hz = 0.16;
+      const rawVerts = [
+        [-hx, -hy, -hz], [hx, -hy, -hz], [hx, hy, -hz], [-hx, hy, -hz],
+        [-hx, -hy,  hz], [hx, -hy,  hz], [hx, hy,  hz], [-hx, hy,  hz],
+      ];
+      const worldVerts = rawVerts.map((v) => rotEuler(v, state.roll, state.pitch, state.yaw));
+      const proj = worldVerts.map((v) => projectCam(v, w, h));
+
+      const faces = [
+        { idx: [4, 5, 6, 7], color: "#15803d", label: "TOP" },
+        { idx: [0, 3, 2, 1], color: "#064e3b", label: "" },
+        { idx: [0, 1, 5, 4], color: "#166534", label: "" },
+        { idx: [2, 3, 7, 6], color: "#14532d", label: "" },
+        { idx: [1, 2, 6, 5], color: "#22c55e", label: "+X" },
+        { idx: [3, 0, 4, 7], color: "#15803d", label: "" },
+      ];
+
+      faces
+        .map((f) => ({
+          ...f,
+          depth: f.idx.reduce((s, i) => s + proj[i].depth, 0) / 4,
+        }))
+        .sort((a, b) => a.depth - b.depth)
+        .forEach((f) => {
+          ctx.fillStyle = f.color;
+          ctx.strokeStyle = "#86efac";
+          ctx.lineWidth = 1.5;
+          ctx.beginPath();
+          f.idx.forEach((vi, k) => {
+            const p = proj[vi];
+            if (k === 0) ctx.moveTo(p.sx, p.sy);
+            else ctx.lineTo(p.sx, p.sy);
+          });
+          ctx.closePath();
+          ctx.fill();
+          ctx.stroke();
+        });
+
+      // Local axes
+      const origin = projectCam([0, 0, 0], w, h);
+      const axes = [
+        { vec: [1.8, 0, 0], color: "#ef4444", name: "X" },
+        { vec: [0, 1.3, 0], color: "#22c55e", name: "Y" },
+        { vec: [0, 0, 1.2], color: "#38bdf8", name: "Z" },
+      ];
+      axes.forEach((a) => {
+        const tip = projectCam(rotEuler(a.vec, state.roll, state.pitch, state.yaw), w, h);
+        ctx.strokeStyle = a.color;
+        ctx.lineWidth = 2.5;
+        ctx.beginPath();
+        ctx.moveTo(origin.sx, origin.sy);
+        ctx.lineTo(tip.sx, tip.sy);
+        ctx.stroke();
+        ctx.fillStyle = a.color;
+        ctx.font = "bold 12px system-ui";
+        ctx.fillText(a.name, tip.sx + 4, tip.sy - 4);
+      });
+    }
+
+    function animate() {
+      drawMap();
+      drawImu3D();
+      requestAnimationFrame(animate);
+    }
+
+    function stopDemo() {
+      if (state.demoTimer) {
+        clearInterval(state.demoTimer);
+        state.demoTimer = null;
+        document.getElementById("demoBtn").textContent = "Demo Walk";
+      }
+    }
+
+    document.getElementById("demoBtn").addEventListener("click", () => {
+      if (state.demoTimer) {
+        stopDemo();
+        setStatus("", "Disconnected");
+        return;
+      }
+      setStatus("demo", "Demo Mode");
+      document.getElementById("demoBtn").textContent = "Stop Demo";
+      let t = 0;
+      state.demoTimer = setInterval(() => {
+        t += 0.05;
+        const yaw = (t * 25) % 360 - 180;
+        const r = 1.8 + 0.35 * Math.sin(t * 2);
+        const rad = (yaw * Math.PI) / 180;
+        const x = r * Math.cos(rad);
+        const y = r * Math.sin(rad);
+        const roll = 12 * Math.sin(t * 2.2);
+        const pitch = 9 * Math.cos(t * 1.7);
+        const steps = Math.floor(t * 2);
+        const dist = steps * 0.65;
+        const line = `ax=${(0.4 * Math.sin(t * 4)).toFixed(2)} ay=${(0.3 * Math.cos(t * 3)).toFixed(2)} az=9.81 | pos=(${x.toFixed(2)},${y.toFixed(2)},0.00) rpy=(${roll.toFixed(1)},${pitch.toFixed(1)},${yaw.toFixed(1)}) steps=${steps} dist=${dist.toFixed(2)} temp=24.6C`;
+        parseSerialLine(line);
+      }, 50);
+    });
+
+    document.getElementById("resetBtn").addEventListener("click", () => {
+      state.trail = [{ x: state.x, y: state.y }];
+    });
+
+    document.getElementById("connectBtn").addEventListener("click", async () => {
+      warnBanner.style.display = "none";
+      if (!("serial" in navigator)) {
+        warnBanner.innerHTML = 'Web Serial requires Chrome/Edge over <code>http://localhost</code> or <code>https://</code>. Run: <code>python3 -m http.server 8081 --directory tools</code> and open <code>http://localhost:8081/imu_visualizer.html</code>.';
+        warnBanner.style.display = "block";
+        return;
+      }
+      stopDemo();
+      try {
+        const port = await navigator.serial.requestPort();
+        await port.open({ baudRate: 115200 });
+        state.port = port;
+        setStatus("live", "Connected (USB Serial)");
+
+        const decoder = new TextDecoderStream();
+        port.readable.pipeTo(decoder.writable);
+        const reader = decoder.readable.getReader();
+        state.reader = reader;
+
+        let buffer = "";
+        while (true) {
+          const { value, done } = await reader.read();
+          if (done) break;
+          buffer += value;
+          const lines = buffer.split(/\r?\n/);
+          buffer = lines.pop() || "";
+          for (const line of lines) parseSerialLine(line);
+        }
+      } catch (err) {
+        setStatus("", "Disconnected");
+        if (err && err.name !== "NotFoundError") {
+          addLog("[ERR] " + err.message);
+        }
+      }
+    });
+
+    if (!window.isSecureContext) {
+      warnBanner.innerHTML = 'Tip: To connect directly to <code>/dev/ttyACM0</code> via Web Serial, serve over localhost: <code>python3 -m http.server 8081 --directory tools</code> and open <code>http://localhost:8081/imu_visualizer.html</code> (or click <strong>Demo Walk</strong> right now).';
+      warnBanner.style.display = "block";
+    }
+
+    animate();
+  </script>
+</body>
+</html>
