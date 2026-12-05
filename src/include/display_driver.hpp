@@ -6,6 +6,8 @@
 #include <cstddef>
 #include <cstdint>
 #include <cstdio>
+#include <type_traits>
+#include <utility>
 
 #if defined(PICO_BOARD) || defined(RASPBERRYPI_PICO_W) || \
     __has_include("pico/stdlib.h")
@@ -64,13 +66,14 @@ enum class Rotation : uint8_t {
 // DNG-16724 (2.2" 320x240 SPI TFT, ILI9341 controller) <-> Pico W (3.3 V GPIO):
 //   - VCC  -> Pin 36 (3V3 OUT, <300 mA total external load per Pico W
 //   datasheet)
-//   - LED  -> Pin 36 (3V3 OUT) or optional GPIO (backlight pin)
-//   - GND  -> Pin 23 (GND)
-//   - CS   -> GP17 (Pin 22, SPI0 CSn)
-//   - SCK  -> GP18 (Pin 24, SPI0 SCK)
-//   - MOSI -> GP19 (Pin 25, SPI0 TX)
-//   - RST  -> GP20 (Pin 26)
-//   - DC   -> GP21 (Pin 27)
+//   - LED  -> GP13 (Pin 17, backlight control) or Pin 36 (3V3 OUT)
+//   - GND  -> Pin 23 / 38 (GND)
+//   - MISO -> GP8  (Pin 11, SPI1 RX, optional / unused by write-only driver)
+//   - CS   -> GP9  (Pin 12, SPI1 CSn)
+//   - SCK  -> GP10 (Pin 14, SPI1 SCK)
+//   - MOSI -> GP11 (Pin 15, SPI1 TX)
+//   - DC   -> GP12 (Pin 16)
+//   - RST  -> GP14 (Pin 19)
 // Note: Pico W GPIO23, GPIO24, GPIO25, GPIO29 are reserved for CYW43 wireless.
 //
 // Any custom HAL for another MCU or host test must provide:
@@ -90,13 +93,13 @@ enum class Rotation : uint8_t {
 #if BHL_HAS_PICO_SDK
 
 struct PicoSpiConfig {
-    spi_inst_t* spi = spi0;
-    uint8_t cs = PICO_DEFAULT_SPI_CSN_PIN;
-    uint8_t reset = 20U;
-    uint8_t dc = 21U;
-    uint8_t mosi = PICO_DEFAULT_SPI_TX_PIN;
-    uint8_t sck = PICO_DEFAULT_SPI_SCK_PIN;
-    uint8_t backlight = kNoPin;
+    spi_inst_t* spi = spi1;
+    uint8_t cs = 9U;
+    uint8_t reset = 14U;
+    uint8_t dc = 12U;
+    uint8_t mosi = 11U;
+    uint8_t sck = 10U;
+    uint8_t backlight = 13U;
     // ILI9341 datasheet specifies 100 ns min write clock cycle (10 MHz).
     // Most modules also work reliably at 20-31.25 MHz with short leads.
     uint32_t baudrate_hz = 10'000'000U;
@@ -120,7 +123,9 @@ class PicoSpiHal {
           dma_chan_(other.dma_chan_),
           spi_bits_(other.spi_bits_),
           dma_fill_word_(other.dma_fill_word_),
+          dma_busy_(false),
           initialized_(other.initialized_) {
+        other.WaitAsync();
         other.dma_chan_ = -1;
         other.initialized_ = false;
     }
@@ -128,10 +133,12 @@ class PicoSpiHal {
     PicoSpiHal& operator=(PicoSpiHal&& other) noexcept {
         if (this != &other) {
             Deinit();
+            other.WaitAsync();
             config_ = other.config_;
             dma_chan_ = other.dma_chan_;
             spi_bits_ = other.spi_bits_;
             dma_fill_word_ = other.dma_fill_word_;
+            dma_busy_ = false;
             initialized_ = other.initialized_;
             other.dma_chan_ = -1;
             other.initialized_ = false;
@@ -212,6 +219,8 @@ class PicoSpiHal {
         }
         if (config_.backlight != kNoPin) {
             InitOutputPin(config_.backlight, false);
+            gpio_set_drive_strength(config_.backlight,
+                                    GPIO_DRIVE_STRENGTH_12MA);
         }
 
         if (config_.use_dma) {
@@ -231,6 +240,7 @@ class PicoSpiHal {
             dma_channel_abort(kCh);
             dma_channel_unclaim(kCh);
             dma_chan_ = -1;
+            dma_busy_ = false;
         }
         WaitSpiIdle();
         spi_deinit(config_.spi);
@@ -258,6 +268,7 @@ class PicoSpiHal {
     void DelayUs(uint32_t us) const { sleep_us(us); }
 
     void WriteByte(uint8_t byte) {
+        WaitAsync();
         SetSpiBits(8U);
         spi_hw_t* hw = spi_get_hw(config_.spi);
         while ((hw->sr & SPI_SSPSR_TNF_BITS) == 0U) {
@@ -271,6 +282,7 @@ class PicoSpiHal {
         if (len == 0U || data == nullptr) {
             return;
         }
+        WaitAsync();
         SetSpiBits(8U);
         spi_hw_t* hw = spi_get_hw(config_.spi);
         for (size_t i = 0; i < len; ++i) {
@@ -286,6 +298,7 @@ class PicoSpiHal {
         if (count == 0U) {
             return;
         }
+        WaitAsync();
         SetSpiBits(16U);
         spi_hw_t* hw = spi_get_hw(config_.spi);
 
@@ -308,6 +321,7 @@ class PicoSpiHal {
         if (count == 0U || pixels == nullptr) {
             return;
         }
+        WaitAsync();
         SetSpiBits(16U);
         spi_hw_t* hw = spi_get_hw(config_.spi);
 
@@ -325,6 +339,31 @@ class PicoSpiHal {
         WaitSpiIdle();
     }
 
+    void WritePixels16Async(const uint16_t* pixels, uint32_t count) {
+        if (count == 0U || pixels == nullptr) {
+            return;
+        }
+        WaitAsync();
+        if (dma_chan_ >= 0 && count >= kDmaThreshold) {
+            SetSpiBits(16U);
+            StartDma16(pixels, count, true);
+            dma_busy_ = true;
+            return;
+        }
+        WritePixels16(pixels, count);
+    }
+
+    void WaitAsync() {
+        if (!dma_busy_) {
+            return;
+        }
+        if (dma_chan_ >= 0) {
+            dma_channel_wait_for_finish_blocking(static_cast<uint>(dma_chan_));
+        }
+        WaitSpiIdle();
+        dma_busy_ = false;
+    }
+
     uint32_t ActualBaudrateHz() const { return spi_get_baudrate(config_.spi); }
 
     bool HasDma() const { return dma_chan_ >= 0; }
@@ -336,6 +375,7 @@ class PicoSpiHal {
     int dma_chan_ = -1;
     uint8_t spi_bits_ = 8U;
     uint16_t dma_fill_word_ = 0U;
+    bool dma_busy_ = false;
     bool initialized_ = false;
 
     static void InitOutputPin(uint8_t pin, bool initial_high) {
@@ -485,6 +525,21 @@ inline constexpr std::array<std::array<uint8_t, 5>, 95> kFont5x7 = {{
 
 }  // namespace detail
 
+namespace detail {
+
+template <typename Hal, typename = void>
+struct HasAsyncSpi : std::false_type {};
+
+template <typename Hal>
+struct HasAsyncSpi<
+    Hal,
+    std::void_t<decltype(std::declval<Hal&>().WritePixels16Async(
+                    static_cast<const uint16_t*>(nullptr), uint32_t{0U})),
+                decltype(std::declval<Hal&>().WaitAsync())>> : std::true_type {
+};
+
+}  // namespace detail
+
 // ============================================================================
 // 4. DNG-16724 / ILI9341 Display Driver (Zero-Heap, Zero-Float, HAL-Backed)
 // ============================================================================
@@ -531,7 +586,10 @@ class Dng16724 {
         return true;
     }
 
-    void Deinit() { hal_.Deinit(); }
+    void Deinit() {
+        Flush();
+        hal_.Deinit();
+    }
 
     uint16_t Width() const { return width_; }
     uint16_t Height() const { return height_; }
@@ -798,8 +856,57 @@ class Dng16724 {
         }
     }
 
+    void Flush() {
+        if (!async_transfer_) {
+            return;
+        }
+        if constexpr (detail::HasAsyncSpi<Hal>::value) {
+            hal_.WaitAsync();
+        }
+        EndTransfer();
+        async_transfer_ = false;
+    }
+
+    void DrawBitmapAsync(int16_t x, int16_t y, int16_t w, int16_t h,
+                         const uint16_t* rgb565) {
+        if (rgb565 == nullptr || w <= 0 || h <= 0) {
+            return;
+        }
+        if constexpr (!detail::HasAsyncSpi<Hal>::value) {
+            DrawBitmap(x, y, w, h, rgb565);
+            return;
+        } else {
+            Flush();
+            const int32_t kX0 = std::max<int32_t>(0, x);
+            const int32_t kY0 = std::max<int32_t>(0, y);
+            const int32_t kX1 =
+                std::min<int32_t>(width_, static_cast<int32_t>(x) + w);
+            const int32_t kY1 =
+                std::min<int32_t>(height_, static_cast<int32_t>(y) + h);
+            if (kX0 >= kX1 || kY0 >= kY1) {
+                return;
+            }
+            if (kX0 == x && kX1 == static_cast<int32_t>(x) + w) {
+                SetAddrWindow(static_cast<uint16_t>(kX0),
+                              static_cast<uint16_t>(kY0),
+                              static_cast<uint16_t>(kX1 - 1),
+                              static_cast<uint16_t>(kY1 - 1));
+                BeginData();
+                const uint32_t kOffset =
+                    static_cast<uint32_t>(kY0 - y) * static_cast<uint32_t>(w);
+                const uint32_t kPixels = static_cast<uint32_t>(kY1 - kY0) *
+                                         static_cast<uint32_t>(w);
+                hal_.WritePixels16Async(rgb565 + kOffset, kPixels);
+                async_transfer_ = true;
+            } else {
+                DrawBitmap(x, y, w, h, rgb565);
+            }
+        }
+    }
+
     void DrawBitmap(int16_t x, int16_t y, int16_t w, int16_t h,
                     const uint16_t* rgb565) {
+        Flush();
         if (rgb565 == nullptr || w <= 0 || h <= 0) {
             return;
         }
@@ -1000,8 +1107,10 @@ class Dng16724 {
     uint16_t width_ = kNativeHeight;
     uint16_t height_ = kNativeWidth;
     Rotation rotation_ = Rotation::kLandscape90;
+    bool async_transfer_ = false;
 
     void BeginCommand() {
+        Flush();
         hal_.SetDc(false);
         hal_.SetCs(true);
     }
