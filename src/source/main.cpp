@@ -1846,7 +1846,7 @@ int main() {
     // breadboard/jumper transfers without display lockups.
     spi_cfg.baudrate_hz = 12'500'000U;
     bhl::Display tft(spi_cfg);
-    const bool kTftOk = tft.Init(bhl::Rotation::kLandscape90);
+    const bool kTftOk = tft.Init(bhl::Rotation::kLandscape270);
     if (kTftOk) {
         g_hud.Init(tft, env);
     }
