@@ -57,6 +57,8 @@ test:
 	./build/display_driver_test
 	g++ -std=c++17 -O2 -Wall -Wextra -Wconversion -Wshadow -Werror -Isrc/include tests/mpu6050_driver_test.cpp -o build/mpu6050_driver_test
 	./build/mpu6050_driver_test
+	g++ -std=c++17 -O2 -Wall -Wextra -Wconversion -Wshadow -Werror -Isrc/include tests/sx1278_driver_test.cpp -o build/sx1278_driver_test
+	./build/sx1278_driver_test
 
 install-hooks:
 	chmod +x .githooks/pre-commit
