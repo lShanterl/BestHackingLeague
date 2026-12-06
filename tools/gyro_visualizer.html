@@ -654,8 +654,7 @@
       };
     }
 
-    function projectWorld(v) {
-      const [x, y, z] = v;
+    function projectWorldInto(x, y, z, out) {
       const cy = Math.cos(state.camYaw), sy = Math.sin(state.camYaw);
       const cp = Math.cos(state.camPitch), sp = Math.sin(state.camPitch);
       const x1 = x * cy - y * sy;
@@ -664,11 +663,21 @@
       const z2 = y1 * sp + z * cp;
       const denom = Math.max(0.8, state.camDist - y2);
       const scale = (Math.min(state.width3d, state.height3d) * 1.15) / denom;
-      return {
-        sx: state.width3d * 0.5 + x1 * scale,
-        sy: state.height3d * 0.5 - z2 * scale,
-        depth: y2,
-      };
+      out.sx = state.width3d * 0.5 + x1 * scale;
+      out.sy = state.height3d * 0.5 - z2 * scale;
+      out.depth = y2;
+      return out;
+    }
+
+    function rotateByQuatInto(v, q, out) {
+      const vx = v[0], vy = v[1], vz = v[2];
+      const tx = 2 * (q.y * vz - q.z * vy);
+      const ty = 2 * (q.z * vx - q.x * vz);
+      const tz = 2 * (q.x * vy - q.y * vx);
+      out[0] = vx + q.w * tx + (q.y * tz - q.z * ty);
+      out[1] = vy + q.w * ty + (q.z * tx - q.x * tz);
+      out[2] = vz + q.w * tz + (q.x * ty - q.y * tx);
+      return out;
     }
 
     const PCB_VERTS = [
@@ -694,139 +703,195 @@
       { idx: [1, 2, 6, 5], color: "#111827" },
       { idx: [3, 0, 4, 7], color: "#111827" },
     ];
+    const WORLD_AXES = [
+      { v: [1.55, 0, 0], c: "rgba(239,68,68,0.28)" },
+      { v: [0, 1.55, 0], c: "rgba(34,197,94,0.28)" },
+      { v: [0, 0, 1.35], c: "rgba(56,189,248,0.28)" },
+    ];
+    const BODY_AXES = [
+      { v: [1.55, 0, 0], c: "#ef4444", label: "X" },
+      { v: [0, 1.25, 0], c: "#22c55e", label: "Y" },
+      { v: [0, 0, 1.15], c: "#38bdf8", label: "Z" },
+    ];
+    const _tmpVec = [0, 0, 0];
+    const _tmpProjA = { sx: 0, sy: 0, depth: 0 };
+    const _tmpProjB = { sx: 0, sy: 0, depth: 0 };
+    const _pcbProj = Array.from({ length: 8 }, () => ({ sx: 0, sy: 0, depth: 0 }));
+    const _chipProj = Array.from({ length: 8 }, () => ({ sx: 0, sy: 0, depth: 0 }));
+    const _pcbFaceOrder = PCB_FACES.map((f) => ({ f, depth: 0, shade: 1 }));
+    const _chipFaceOrder = CHIP_FACES.map((f) => ({ f, depth: 0 }));
+    const _axisOrder = BODY_AXES.map((a) => ({ a, sx: 0, sy: 0, depth: 0 }));
 
     function draw3d() {
       ctx3d.clearRect(0, 0, state.width3d, state.height3d);
 
       ctx3d.lineWidth = 1;
+      ctx3d.strokeStyle = "rgba(148,163,184,0.09)";
+      ctx3d.beginPath();
       for (let i = -3; i <= 3; i++) {
-        ctx3d.strokeStyle = i === 0 ? "rgba(148,163,184,0.22)" : "rgba(148,163,184,0.09)";
-        const a = projectWorld([i * 0.6, -1.8, -0.9]);
-        const b = projectWorld([i * 0.6,  1.8, -0.9]);
-        ctx3d.beginPath(); ctx3d.moveTo(a.sx, a.sy); ctx3d.lineTo(b.sx, b.sy); ctx3d.stroke();
-
-        const c = projectWorld([-1.8, i * 0.6, -0.9]);
-        const d = projectWorld([ 1.8, i * 0.6, -0.9]);
-        ctx3d.beginPath(); ctx3d.moveTo(c.sx, c.sy); ctx3d.lineTo(d.sx, d.sy); ctx3d.stroke();
+        if (i === 0) continue;
+        projectWorldInto(i * 0.6, -1.8, -0.9, _tmpProjA);
+        projectWorldInto(i * 0.6,  1.8, -0.9, _tmpProjB);
+        ctx3d.moveTo(_tmpProjA.sx, _tmpProjA.sy);
+        ctx3d.lineTo(_tmpProjB.sx, _tmpProjB.sy);
+        projectWorldInto(-1.8, i * 0.6, -0.9, _tmpProjA);
+        projectWorldInto( 1.8, i * 0.6, -0.9, _tmpProjB);
+        ctx3d.moveTo(_tmpProjA.sx, _tmpProjA.sy);
+        ctx3d.lineTo(_tmpProjB.sx, _tmpProjB.sy);
       }
+      ctx3d.stroke();
 
-      const wo = projectWorld([0, 0, 0]);
-      const worldAxes = [
-        { v: [1.55, 0, 0], c: "rgba(239,68,68,0.28)" },
-        { v: [0, 1.55, 0], c: "rgba(34,197,94,0.28)" },
-        { v: [0, 0, 1.35], c: "rgba(56,189,248,0.28)" },
-      ];
+      ctx3d.strokeStyle = "rgba(148,163,184,0.22)";
+      ctx3d.beginPath();
+      projectWorldInto(0, -1.8, -0.9, _tmpProjA);
+      projectWorldInto(0,  1.8, -0.9, _tmpProjB);
+      ctx3d.moveTo(_tmpProjA.sx, _tmpProjA.sy);
+      ctx3d.lineTo(_tmpProjB.sx, _tmpProjB.sy);
+      projectWorldInto(-1.8, 0, -0.9, _tmpProjA);
+      projectWorldInto( 1.8, 0, -0.9, _tmpProjB);
+      ctx3d.moveTo(_tmpProjA.sx, _tmpProjA.sy);
+      ctx3d.lineTo(_tmpProjB.sx, _tmpProjB.sy);
+      ctx3d.stroke();
+
+      projectWorldInto(0, 0, 0, _tmpProjA);
+      const wox = _tmpProjA.sx;
+      const woy = _tmpProjA.sy;
       ctx3d.setLineDash([4, 4]);
       ctx3d.lineWidth = 1.2;
-      for (const a of worldAxes) {
-        const p = projectWorld(a.v);
+      for (let i = 0; i < WORLD_AXES.length; i++) {
+        const a = WORLD_AXES[i];
+        projectWorldInto(a.v[0], a.v[1], a.v[2], _tmpProjB);
         ctx3d.strokeStyle = a.c;
-        ctx3d.beginPath(); ctx3d.moveTo(wo.sx, wo.sy); ctx3d.lineTo(p.sx, p.sy); ctx3d.stroke();
+        ctx3d.beginPath();
+        ctx3d.moveTo(wox, woy);
+        ctx3d.lineTo(_tmpProjB.sx, _tmpProjB.sy);
+        ctx3d.stroke();
       }
       ctx3d.setLineDash([]);
 
       const q = state.q;
-      const pcbWorld = PCB_VERTS.map((v) => rotateByQuat(v, q));
-      const pcbProj = pcbWorld.map(projectWorld);
+      for (let i = 0; i < 8; i++) {
+        rotateByQuatInto(PCB_VERTS[i], q, _tmpVec);
+        projectWorldInto(_tmpVec[0], _tmpVec[1], _tmpVec[2], _pcbProj[i]);
+      }
 
-      const sortedFaces = PCB_FACES.map((f) => {
-        const depth = f.idx.reduce((s, idx) => s + pcbProj[idx].depth, 0) * 0.25;
-        const rn = rotateByQuat(f.n, q);
-        const shade = Math.max(0.45, Math.min(1.15, 0.72 + rn[2] * 0.35 - rn[1] * 0.15));
-        return { ...f, depth, shade };
-      }).sort((a, b) => a.depth - b.depth);
+      for (let i = 0; i < _pcbFaceOrder.length; i++) {
+        const entry = _pcbFaceOrder[i];
+        const idx = entry.f.idx;
+        entry.depth = (_pcbProj[idx[0]].depth + _pcbProj[idx[1]].depth +
+                       _pcbProj[idx[2]].depth + _pcbProj[idx[3]].depth) * 0.25;
+        rotateByQuatInto(entry.f.n, q, _tmpVec);
+        entry.shade = Math.max(0.45, Math.min(1.15, 0.72 + _tmpVec[2] * 0.35 - _tmpVec[1] * 0.15));
+      }
+      _pcbFaceOrder.sort((a, b) => a.depth - b.depth);
 
-      for (const f of sortedFaces) {
-        const [r, g, b] = f.base.map((c) => Math.min(255, Math.round(c * f.shade)));
+      for (let i = 0; i < _pcbFaceOrder.length; i++) {
+        const entry = _pcbFaceOrder[i];
+        const f = entry.f;
+        const r = Math.min(255, Math.round(f.base[0] * entry.shade));
+        const g = Math.min(255, Math.round(f.base[1] * entry.shade));
+        const b = Math.min(255, Math.round(f.base[2] * entry.shade));
         ctx3d.fillStyle = `rgb(${r},${g},${b})`;
         ctx3d.strokeStyle = f.edge;
         ctx3d.lineWidth = 1.4;
         ctx3d.beginPath();
-        f.idx.forEach((vi, k) => {
-          const p = pcbProj[vi];
+        for (let k = 0; k < 4; k++) {
+          const p = _pcbProj[f.idx[k]];
           if (k === 0) ctx3d.moveTo(p.sx, p.sy);
           else ctx3d.lineTo(p.sx, p.sy);
-        });
+        }
         ctx3d.closePath();
         ctx3d.fill();
         ctx3d.stroke();
       }
 
-      const topNorm = rotateByQuat([0, 0, 1], q);
-      const viewDir = [Math.sin(state.camYaw), -Math.cos(state.camYaw), Math.sin(state.camPitch)];
-      const topVisible =
-        topNorm[0] * viewDir[0] + topNorm[1] * viewDir[1] + topNorm[2] * viewDir[2] > -0.15;
+      rotateByQuatInto([0, 0, 1], q, _tmpVec);
+      const viewX = Math.sin(state.camYaw);
+      const viewY = -Math.cos(state.camYaw);
+      const viewZ = Math.sin(state.camPitch);
+      const topVisible = (_tmpVec[0] * viewX + _tmpVec[1] * viewY + _tmpVec[2] * viewZ) > -0.15;
 
       if (topVisible) {
+        ctx3d.fillStyle = "#fbbf24";
         for (let i = 0; i < 8; i++) {
-          const px = -0.77 + i * 0.22;
-          const p = projectWorld(rotateByQuat([px, -0.56, 0.065], q));
-          ctx3d.fillStyle = "#fbbf24";
+          rotateByQuatInto([-0.77 + i * 0.22, -0.56, 0.065], q, _tmpVec);
+          projectWorldInto(_tmpVec[0], _tmpVec[1], _tmpVec[2], _tmpProjB);
           ctx3d.beginPath();
-          ctx3d.arc(p.sx, p.sy, 3.6, 0, Math.PI * 2);
+          ctx3d.arc(_tmpProjB.sx, _tmpProjB.sy, 3.6, 0, Math.PI * 2);
           ctx3d.fill();
         }
-        for (const [hx, hy] of [[-0.88, 0.54], [0.88, 0.54]]) {
-          const hp = projectWorld(rotateByQuat([hx, hy, 0.065], q));
-          ctx3d.fillStyle = "#0b0f17";
-          ctx3d.strokeStyle = "#fde68a";
-          ctx3d.lineWidth = 1.5;
+        ctx3d.fillStyle = "#0b0f17";
+        ctx3d.strokeStyle = "#fde68a";
+        ctx3d.lineWidth = 1.5;
+        for (const hx of [-0.88, 0.88]) {
+          rotateByQuatInto([hx, 0.54, 0.065], q, _tmpVec);
+          projectWorldInto(_tmpVec[0], _tmpVec[1], _tmpVec[2], _tmpProjB);
           ctx3d.beginPath();
-          ctx3d.arc(hp.sx, hp.sy, 5, 0, Math.PI * 2);
+          ctx3d.arc(_tmpProjB.sx, _tmpProjB.sy, 5, 0, Math.PI * 2);
           ctx3d.fill();
           ctx3d.stroke();
         }
-        const chipProj = CHIP_VERTS.map((v) => projectWorld(rotateByQuat(v, q)));
-        const chipSorted = CHIP_FACES.map((f) => ({
-          ...f,
-          depth: f.idx.reduce((s, idx) => s + chipProj[idx].depth, 0) / 4,
-        })).sort((a, b) => a.depth - b.depth);
-        for (const f of chipSorted) {
+        for (let i = 0; i < 8; i++) {
+          rotateByQuatInto(CHIP_VERTS[i], q, _tmpVec);
+          projectWorldInto(_tmpVec[0], _tmpVec[1], _tmpVec[2], _chipProj[i]);
+        }
+        for (let i = 0; i < _chipFaceOrder.length; i++) {
+          const entry = _chipFaceOrder[i];
+          const idx = entry.f.idx;
+          entry.depth = (_chipProj[idx[0]].depth + _chipProj[idx[1]].depth +
+                         _chipProj[idx[2]].depth + _chipProj[idx[3]].depth) * 0.25;
+        }
+        _chipFaceOrder.sort((a, b) => a.depth - b.depth);
+        for (let i = 0; i < _chipFaceOrder.length; i++) {
+          const f = _chipFaceOrder[i].f;
           ctx3d.fillStyle = f.color;
           ctx3d.strokeStyle = "#475569";
           ctx3d.lineWidth = 1;
           ctx3d.beginPath();
-          f.idx.forEach((vi, k) => {
-            const p = chipProj[vi];
+          for (let k = 0; k < 4; k++) {
+            const p = _chipProj[f.idx[k]];
             if (k === 0) ctx3d.moveTo(p.sx, p.sy);
             else ctx3d.lineTo(p.sx, p.sy);
-          });
+          }
           ctx3d.closePath();
           ctx3d.fill();
           ctx3d.stroke();
         }
-        const labelPos = projectWorld(rotateByQuat([0, 0.45, 0.075], q));
+        rotateByQuatInto([0, 0.45, 0.075], q, _tmpVec);
+        projectWorldInto(_tmpVec[0], _tmpVec[1], _tmpVec[2], _tmpProjB);
         ctx3d.fillStyle = "#e2e8f0";
         ctx3d.font = "bold 11px ui-monospace, monospace";
         ctx3d.textAlign = "center";
-        ctx3d.fillText("MPU-6050", labelPos.sx, labelPos.sy);
+        ctx3d.fillText("MPU-6050", _tmpProjB.sx, _tmpProjB.sy);
         ctx3d.textAlign = "left";
       }
 
-      const bodyAxes = [
-        { v: [1.55, 0, 0], c: "#ef4444", label: "X" },
-        { v: [0, 1.25, 0], c: "#22c55e", label: "Y" },
-        { v: [0, 0, 1.15], c: "#38bdf8", label: "Z" },
-      ];
-      const sortedAxes = bodyAxes
-        .map((a) => ({ ...a, p: projectWorld(rotateByQuat(a.v, q)) }))
-        .sort((a, b) => a.p.depth - b.p.depth);
+      for (let i = 0; i < _axisOrder.length; i++) {
+        const entry = _axisOrder[i];
+        rotateByQuatInto(entry.a.v, q, _tmpVec);
+        projectWorldInto(_tmpVec[0], _tmpVec[1], _tmpVec[2], _tmpProjB);
+        entry.sx = _tmpProjB.sx;
+        entry.sy = _tmpProjB.sy;
+        entry.depth = _tmpProjB.depth;
+      }
+      _axisOrder.sort((a, b) => a.depth - b.depth);
 
-      for (const a of sortedAxes) {
-        ctx3d.strokeStyle = a.c;
+      ctx3d.font = "bold 12px system-ui, sans-serif";
+      for (let i = 0; i < _axisOrder.length; i++) {
+        const entry = _axisOrder[i];
+        ctx3d.strokeStyle = entry.a.c;
         ctx3d.lineWidth = 2.6;
         ctx3d.beginPath();
-        ctx3d.moveTo(wo.sx, wo.sy);
-        ctx3d.lineTo(a.p.sx, a.p.sy);
+        ctx3d.moveTo(wox, woy);
+        ctx3d.lineTo(entry.sx, entry.sy);
         ctx3d.stroke();
 
-        ctx3d.fillStyle = a.c;
+        ctx3d.fillStyle = entry.a.c;
         ctx3d.beginPath();
-        ctx3d.arc(a.p.sx, a.p.sy, 3.5, 0, Math.PI * 2);
+        ctx3d.arc(entry.sx, entry.sy, 3.5, 0, Math.PI * 2);
         ctx3d.fill();
 
-        ctx3d.font = "bold 12px system-ui, sans-serif";
-        ctx3d.fillText(a.label, a.p.sx + 7, a.p.sy - 5);
+        ctx3d.fillText(entry.a.label, entry.sx + 7, entry.sy - 5);
       }
     }
 
@@ -835,45 +900,68 @@
       const h = state.heightPos;
       pCtx.clearRect(0, 0, w, h);
 
-      const [px, py] = mapAxes(state.px, state.py);
-      const [vx, vy] = mapAxes(state.vx, state.vy);
+      const swapXy = swapXyChk.checked;
+      const flipX = flipXChk.checked;
+      const flipY = flipYChk.checked;
+      const px = (flipX ? -1 : 1) * (swapXy ? state.py : state.px);
+      const py = (flipY ? -1 : 1) * (swapXy ? state.px : state.py);
+      const vx = (flipX ? -1 : 1) * (swapXy ? state.vy : state.vx);
+      const vy = (flipY ? -1 : 1) * (swapXy ? state.vx : state.vy);
 
       // Keep current position centered smoothly with a 1-meter grid
       const pxPerMeter = Math.min(w, h) * 0.14;
       const cx = w * 0.5;
       const cy = h * 0.5;
-      const toScreen = (wx, wy) => [
-        cx + (wx - px) * pxPerMeter,
-        cy - (wy - py) * pxPerMeter,
-      ];
 
-      // World grid lines (1 m spacing)
-      const minX = Math.floor(px - (w * 0.5) / pxPerMeter) - 1;
-      const maxX = Math.ceil(px + (w * 0.5) / pxPerMeter) + 1;
-      const minY = Math.floor(py - (h * 0.5) / pxPerMeter) - 1;
-      const maxY = Math.ceil(py + (h * 0.5) / pxPerMeter) + 1;
+      // World grid lines (1 m spacing), batched into two paths
+      const minX = Math.floor(px - cx / pxPerMeter) - 1;
+      const maxX = Math.ceil(px + cx / pxPerMeter) + 1;
+      const minY = Math.floor(py - cy / pxPerMeter) - 1;
+      const maxY = Math.ceil(py + cy / pxPerMeter) + 1;
 
       pCtx.lineWidth = 1;
+      pCtx.strokeStyle = "rgba(148,163,184,0.10)";
+      pCtx.beginPath();
       for (let gx = minX; gx <= maxX; gx++) {
-        const [sx] = toScreen(gx, 0);
-        pCtx.strokeStyle = gx === 0 ? "rgba(56,189,248,0.28)" : "rgba(148,163,184,0.10)";
-        pCtx.beginPath(); pCtx.moveTo(sx, 0); pCtx.lineTo(sx, h); pCtx.stroke();
+        if (gx === 0) continue;
+        const sx = cx + (gx - px) * pxPerMeter;
+        pCtx.moveTo(sx, 0);
+        pCtx.lineTo(sx, h);
       }
       for (let gy = minY; gy <= maxY; gy++) {
-        const [, sy] = toScreen(0, gy);
-        pCtx.strokeStyle = gy === 0 ? "rgba(56,189,248,0.28)" : "rgba(148,163,184,0.10)";
-        pCtx.beginPath(); pCtx.moveTo(0, sy); pCtx.lineTo(w, sy); pCtx.stroke();
+        if (gy === 0) continue;
+        const sy = cy - (gy - py) * pxPerMeter;
+        pCtx.moveTo(0, sy);
+        pCtx.lineTo(w, sy);
       }
+      pCtx.stroke();
+
+      pCtx.strokeStyle = "rgba(56,189,248,0.28)";
+      pCtx.beginPath();
+      if (minX <= 0 && maxX >= 0) {
+        const sx0 = cx - px * pxPerMeter;
+        pCtx.moveTo(sx0, 0);
+        pCtx.lineTo(sx0, h);
+      }
+      if (minY <= 0 && maxY >= 0) {
+        const sy0 = cy + py * pxPerMeter;
+        pCtx.moveTo(0, sy0);
+        pCtx.lineTo(w, sy0);
+      }
+      pCtx.stroke();
 
       // Room boundary box (+/- 1.5 m, matching TFT room walls)
-      const [rx0, ry0] = toScreen(-1.5, 1.5);
-      const [rx1, ry1] = toScreen(1.5, -1.5);
+      const rx0 = cx + (-1.5 - px) * pxPerMeter;
+      const ry0 = cy - (1.5 - py) * pxPerMeter;
+      const rx1 = cx + (1.5 - px) * pxPerMeter;
+      const ry1 = cy - (-1.5 - py) * pxPerMeter;
       pCtx.strokeStyle = "rgba(248, 250, 252, 0.55)";
       pCtx.lineWidth = 2;
       pCtx.strokeRect(rx0, ry0, rx1 - rx0, ry1 - ry0);
 
       // Origin marker (0, 0)
-      const [ox, oy] = toScreen(0, 0);
+      const ox = cx - px * pxPerMeter;
+      const oy = cy + py * pxPerMeter;
       pCtx.strokeStyle = "rgba(148,163,184,0.45)";
       pCtx.lineWidth = 1.5;
       pCtx.beginPath();
@@ -882,18 +970,32 @@
       pCtx.moveTo(ox, oy - 10); pCtx.lineTo(ox, oy + 10);
       pCtx.stroke();
 
-      // Path trail
-      if (state.trail.length > 1) {
+      // Path trail (zero-allocation loop with sub-pixel decimation)
+      const trailLen = state.trail.length;
+      if (trailLen > 1) {
         pCtx.strokeStyle = "rgba(56, 189, 248, 0.75)";
         pCtx.lineWidth = 2.4;
         pCtx.lineJoin = "round";
         pCtx.beginPath();
-        state.trail.forEach((pt, idx) => {
-          const [tx, ty] = mapAxes(pt.x, pt.y);
-          const [sx, sy] = toScreen(tx, ty);
-          if (idx === 0) pCtx.moveTo(sx, sy);
-          else pCtx.lineTo(sx, sy);
-        });
+        let lastSx = 0;
+        let lastSy = 0;
+        for (let i = 0; i < trailLen; i++) {
+          const pt = state.trail[i];
+          const tx = (flipX ? -1 : 1) * (swapXy ? pt.y : pt.x);
+          const ty = (flipY ? -1 : 1) * (swapXy ? pt.x : pt.y);
+          const sx = cx + (tx - px) * pxPerMeter;
+          const sy = cy - (ty - py) * pxPerMeter;
+          if (i === 0) {
+            pCtx.moveTo(sx, sy);
+            lastSx = sx;
+            lastSy = sy;
+          } else if (i === trailLen - 1 ||
+                     (sx - lastSx) * (sx - lastSx) + (sy - lastSy) * (sy - lastSy) >= 2.25) {
+            pCtx.lineTo(sx, sy);
+            lastSx = sx;
+            lastSy = sy;
+          }
+        }
         pCtx.stroke();
       }
 
@@ -1037,45 +1139,60 @@
       }
     }
 
-    function setAngleBar(el, deg) {
+    const _lastUi = Object.create(null);
+    function setTextCached(key, el, text) {
+      if (_lastUi[key] !== text) {
+        _lastUi[key] = text;
+        el.textContent = text;
+      }
+    }
+
+    function setAngleBar(key, el, deg) {
       const clamped = Math.max(-180, Math.min(180, deg));
-      const pct = (Math.abs(clamped) / 180) * 50;
-      if (clamped >= 0) {
-        el.style.left = "50%";
-        el.style.width = pct.toFixed(1) + "%";
-      } else {
-        el.style.left = (50 - pct).toFixed(1) + "%";
-        el.style.width = pct.toFixed(1) + "%";
+      const pct = ((Math.abs(clamped) / 180) * 50).toFixed(1) + "%";
+      const left = clamped >= 0 ? "50%" : (50 - parseFloat(pct)).toFixed(1) + "%";
+      const sig = left + "|" + pct;
+      if (_lastUi[key] !== sig) {
+        _lastUi[key] = sig;
+        el.style.left = left;
+        el.style.width = pct;
       }
     }
 
     function updateReadouts() {
       const [px, py] = mapAxes(state.px, state.py);
       const [vx, vy] = mapAxes(state.vx, state.vy);
-      posXVal.textContent = `${px.toFixed(2)} m`;
-      posYVal.textContent = `${py.toFixed(2)} m`;
-      speedVal.textContent = `${Math.hypot(vx, vy).toFixed(2)} m/s`;
-      tiltVal.textContent = `${state.tiltDeg.toFixed(1)}\u00B0`;
+      const spd = Math.hypot(vx, vy);
+      setTextCached("px", posXVal, `${px.toFixed(2)} m`);
+      setTextCached("py", posYVal, `${py.toFixed(2)} m`);
+      setTextCached("spd", speedVal, `${spd.toFixed(2)} m/s`);
+      setTextCached("tilt", tiltVal, `${state.tiltDeg.toFixed(1)}\u00B0`);
 
       if (state.zone === 1) {
-        zoneBadge.className = "badge zone-active";
-        zoneBadge.textContent = `MOVING (${Math.hypot(vx, vy).toFixed(2)} m/s)`;
+        if (_lastUi.zoneCls !== "active") {
+          _lastUi.zoneCls = "active";
+          zoneBadge.className = "badge zone-active";
+        }
+        setTextCached("zoneTxt", zoneBadge, `MOVING (${spd.toFixed(2)} m/s)`);
       } else {
-        zoneBadge.className = "badge zone-flat";
-        zoneBadge.textContent = "DEADZONE (0\u00B0-8\u00B0)";
+        if (_lastUi.zoneCls !== "flat") {
+          _lastUi.zoneCls = "flat";
+          zoneBadge.className = "badge zone-flat";
+        }
+        setTextCached("zoneTxt", zoneBadge, "DEADZONE (0\u00B0-8\u00B0)");
       }
 
-      rollVal.textContent = `${state.roll.toFixed(1)}\u00B0`;
-      pitchVal.textContent = `${state.pitch.toFixed(1)}\u00B0`;
-      yawVal.textContent = `${state.yaw.toFixed(1)}\u00B0`;
-      setAngleBar(rollBar, state.roll);
-      setAngleBar(pitchBar, state.pitch);
-      setAngleBar(yawBar, state.yaw);
+      setTextCached("roll", rollVal, `${state.roll.toFixed(1)}\u00B0`);
+      setTextCached("pitch", pitchVal, `${state.pitch.toFixed(1)}\u00B0`);
+      setTextCached("yaw", yawVal, `${state.yaw.toFixed(1)}\u00B0`);
+      setAngleBar("rollBar", rollBar, state.roll);
+      setAngleBar("pitchBar", pitchBar, state.pitch);
+      setAngleBar("yawBar", yawBar, state.yaw);
 
-      gxVal.textContent = state.gx.toFixed(1);
-      gyVal.textContent = state.gy.toFixed(1);
-      gzVal.textContent = state.gz.toFixed(1);
-      rateBadge.textContent = `${state.pktHz} Hz`;
+      setTextCached("gx", gxVal, state.gx.toFixed(1));
+      setTextCached("gy", gyVal, state.gy.toFixed(1));
+      setTextCached("gz", gzVal, state.gz.toFixed(1));
+      setTextCached("hz", rateBadge, `${state.pktHz} Hz`);
     }
 
     function recordTrailPoint(x, y) {
@@ -1133,16 +1250,16 @@
         state.py = Math.max(-25, Math.min(25, state.py + state.vy * dt));
         recordTrailPoint(state.px, state.py);
         pushHistory(0, 0, 0);
-        state.pktHz = 60;
+        state.pktCount++;
         dirty = true;
       }
 
       const elapsed = now - state.pktRateWindowStart;
-      if (elapsed >= 1000 && !state.demo) {
+      if (elapsed >= 1000) {
         state.pktHz = Math.round((state.pktCount * 1000) / elapsed);
         state.pktCount = 0;
         state.pktRateWindowStart = now;
-        rateBadge.textContent = `${state.pktHz} Hz`;
+        setTextCached("hz", rateBadge, `${state.pktHz} Hz`);
       }
 
       if (dirty) {

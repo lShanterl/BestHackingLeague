@@ -142,16 +142,17 @@ struct Quatf {
     // Inverse rotation (world frame to body frame): q* * (0, v) * q.
     Vec3f RotateInv(const Vec3f& v) const { return Conjugate().Rotate(v); }
 
-    // Shortest-arc quaternion rotating unit vector `from` onto unit vector `to`.
+    // Shortest-arc quaternion rotating unit vector `from` onto unit vector
+    // `to`.
     static Quatf FromUnitVectors(const Vec3f& from, const Vec3f& to) {
         const float kDot = std::clamp(Vec3f::Dot(from, to), -1.0F, 1.0F);
         if (kDot > 0.99999F) {
             return Identity();
         }
         if (kDot < -0.99999F) {
-            const Vec3f kOrtho =
-                (std::fabs(from.x) < 0.9F) ? Vec3f{1.0F, 0.0F, 0.0F}
-                                           : Vec3f{0.0F, 1.0F, 0.0F};
+            const Vec3f kOrtho = (std::fabs(from.x) < 0.9F)
+                                     ? Vec3f{1.0F, 0.0F, 0.0F}
+                                     : Vec3f{0.0F, 1.0F, 0.0F};
             Vec3f axis = Vec3f::Cross(from, kOrtho);
             const float kNorm = axis.Norm();
             if (kNorm < 1e-6F) {
@@ -194,8 +195,8 @@ struct Quatf {
         return (kQz * kQx * kQy).Normalized();
     }
 
-    // Intrinsic ZXY Tait-Bryan angles (yaw around Z, pitch around X, roll around
-    // Y) in degrees for +X=Right, +Y=Forward, +Z=Up.
+    // Intrinsic ZXY Tait-Bryan angles (yaw around Z, pitch around X, roll
+    // around Y) in degrees for +X=Right, +Y=Forward, +Z=Up.
     EulerAnglesDeg ToEulerDeg() const {
         constexpr float kRadToDeg = 57.295779513F;
         const Quatf kQ = Normalized();
@@ -402,8 +403,7 @@ class PicoI2cHal {
             return false;
         }
         return i2c_read_timeout_us(config_.i2c, addr, data, len, false,
-                                   config_.timeout_us) ==
-               static_cast<int>(len);
+                                   config_.timeout_us) == static_cast<int>(len);
     }
 
     void DelayMs(uint32_t ms) const { sleep_ms(ms); }
@@ -870,15 +870,17 @@ class GyroOrientationTracker {
         if (ok_count == 0U) {
             return false;
         }
-        const bool kUseCalm = (calm_count >= std::max<uint16_t>(1U, ok_count / 4U));
+        const bool kUseCalm =
+            (calm_count >= std::max<uint16_t>(1U, ok_count / 4U));
         if (kUseCalm) {
             bias_dps_ = calm_gyro_sum * (1.0F / static_cast<float>(calm_count));
         } else {
             bias_dps_ = all_gyro_sum * (1.0F / static_cast<float>(ok_count));
         }
         const Vec3f kAvgAccel =
-            kUseCalm ? (calm_accel_sum * (1.0F / static_cast<float>(calm_count)))
-                     : (all_accel_sum * (1.0F / static_cast<float>(ok_count)));
+            kUseCalm
+                ? (calm_accel_sum * (1.0F / static_cast<float>(calm_count)))
+                : (all_accel_sum * (1.0F / static_cast<float>(ok_count)));
         const float kAccelNorm = kAvgAccel.Norm();
         if (kAccelNorm > 0.5F && kAccelNorm < 2.0F) {
             ref_gravity_sensor_ = kAvgAccel * (1.0F / kAccelNorm);
@@ -945,14 +947,14 @@ class GyroOrientationTracker {
                 constexpr float kRadToDeg = 57.295779513F;
                 constexpr float kAccelKp = 2.5F;
                 constexpr float kAccelKi = 0.20F;
-                gyro_integral_dps_.x = std::clamp(
-                    gyro_integral_dps_.x +
-                        kErr.x * kAccelKi * kRadToDeg * kClampedDt,
-                    -8.0F, 8.0F);
-                gyro_integral_dps_.y = std::clamp(
-                    gyro_integral_dps_.y +
-                        kErr.y * kAccelKi * kRadToDeg * kClampedDt,
-                    -8.0F, 8.0F);
+                gyro_integral_dps_.x =
+                    std::clamp(gyro_integral_dps_.x +
+                                   kErr.x * kAccelKi * kRadToDeg * kClampedDt,
+                               -8.0F, 8.0F);
+                gyro_integral_dps_.y =
+                    std::clamp(gyro_integral_dps_.y +
+                                   kErr.y * kAccelKi * kRadToDeg * kClampedDt,
+                               -8.0F, 8.0F);
                 corr_dps.x =
                     kErr.x * kAccelKp * kRadToDeg + gyro_integral_dps_.x;
                 corr_dps.y =
@@ -965,9 +967,9 @@ class GyroOrientationTracker {
         pitch_deg_ = std::clamp(
             pitch_deg_ + (last_rate_dps_.x + corr_dps.x) * kClampedDt, -89.0F,
             89.0F);
-        roll_deg_ = std::clamp(
-            roll_deg_ + (last_rate_dps_.y + corr_dps.y) * kClampedDt, -89.0F,
-            89.0F);
+        roll_deg_ =
+            std::clamp(roll_deg_ + (last_rate_dps_.y + corr_dps.y) * kClampedDt,
+                       -89.0F, 89.0F);
         yaw_deg_ += last_rate_dps_.z * kClampedDt;
         if (yaw_deg_ > 180.0F) {
             yaw_deg_ -= 360.0F;
@@ -1098,9 +1100,8 @@ class GyroOrientationTracker {
             const float kAlpha = dt_s / (drive_cfg_.vel_smooth_tau_s + dt_s);
             velocity_mps_.x += (target_vel.x - velocity_mps_.x) * kAlpha;
             velocity_mps_.y += (target_vel.y - velocity_mps_.y) * kAlpha;
-            if (in_deadzone &&
-                (velocity_mps_.x * velocity_mps_.x +
-                 velocity_mps_.y * velocity_mps_.y) < 1e-6F) {
+            if (in_deadzone && (velocity_mps_.x * velocity_mps_.x +
+                                velocity_mps_.y * velocity_mps_.y) < 1e-6F) {
                 velocity_mps_ = {};
             }
         } else {

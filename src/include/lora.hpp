@@ -100,9 +100,9 @@ struct SosPacket {
         if (!IsValidSignalType(data[0])) {
             return false;
         }
-        const uint16_t kRawId = static_cast<uint16_t>(
-            (static_cast<uint16_t>(data[1]) << 8U) |
-            static_cast<uint16_t>(data[2]));
+        const uint16_t kRawId =
+            static_cast<uint16_t>((static_cast<uint16_t>(data[1]) << 8U) |
+                                  static_cast<uint16_t>(data[2]));
         const int16_t kSignedId =
             (kRawId >= 0x8000U)
                 ? static_cast<int16_t>(static_cast<int32_t>(kRawId) - 65536)
@@ -403,10 +403,9 @@ class PicoLoraSpiHal {
         const uint8_t kAddr = static_cast<uint8_t>(start_reg & 0x7FU);
         SetNss(true);
         const int kAddrWritten = spi_write_blocking(config_.spi, &kAddr, 1U);
-        const int kRead =
-            (kAddrWritten == 1)
-                ? spi_read_blocking(config_.spi, 0x00U, data, len)
-                : -1;
+        const int kRead = (kAddrWritten == 1)
+                              ? spi_read_blocking(config_.spi, 0x00U, data, len)
+                              : -1;
         SetNss(false);
         return kAddrWritten == 1 && kRead == static_cast<int>(len);
     }
@@ -418,9 +417,9 @@ class PicoLoraSpiHal {
         const uint8_t kAddr = static_cast<uint8_t>(start_reg | 0x80U);
         SetNss(true);
         const int kAddrWritten = spi_write_blocking(config_.spi, &kAddr, 1U);
-        const int kWritten =
-            (kAddrWritten == 1) ? spi_write_blocking(config_.spi, data, len)
-                                : -1;
+        const int kWritten = (kAddrWritten == 1)
+                                 ? spi_write_blocking(config_.spi, data, len)
+                                 : -1;
         SetNss(false);
         return kAddrWritten == 1 && kWritten == static_cast<int>(len);
     }
@@ -433,9 +432,7 @@ class PicoLoraSpiHal {
 
     bool HasDio0() const { return config_.dio0 != kLoraNoPin; }
 
-    bool ReadDio0() const {
-        return HasDio0() ? gpio_get(config_.dio0) : false;
-    }
+    bool ReadDio0() const { return HasDio0() ? gpio_get(config_.dio0) : false; }
 
     uint8_t Dio0Pin() const { return config_.dio0; }
 
@@ -481,8 +478,7 @@ class PicoLoraSpiHal {
     bool irq_attached_ = false;
 
     static void Dio0IsrTrampoline(uint gpio, uint32_t event_mask) {
-        if ((event_mask & GPIO_IRQ_EDGE_RISE) == 0U ||
-            gpio >= kMaxRp2040Gpio) {
+        if ((event_mask & GPIO_IRQ_EDGE_RISE) == 0U || gpio >= kMaxRp2040Gpio) {
             return;
         }
         const IrqSlot kSlot = irq_slots_[gpio];
@@ -544,9 +540,8 @@ class Sx127x {
 
     explicit Sx127x(SpiHal hal) : hal_(std::move(hal)) {}
 
-    template <typename HalConfig,
-              typename = std::enable_if_t<
-                  !std::is_same<std::decay_t<HalConfig>, SpiHal>::value>>
+    template <typename HalConfig, typename = std::enable_if_t<!std::is_same<
+                                      std::decay_t<HalConfig>, SpiHal>::value>>
     explicit Sx127x(const HalConfig& hal_config) : hal_(hal_config) {}
 
     ~Sx127x() { Deinit(); }
@@ -663,8 +658,8 @@ class Sx127x {
             last_init_status_ = InitStatus::kModeSetFailed;
             return false;
         }
-        const uint8_t kLoRaSleep = static_cast<uint8_t>(
-            kModeLongRangeBit | kModeSleep | kLowFreqBit);
+        const uint8_t kLoRaSleep =
+            static_cast<uint8_t>(kModeLongRangeBit | kModeSleep | kLowFreqBit);
         if (!hal_.WriteReg(kRegOpMode, kLoRaSleep)) {
             last_init_status_ = InitStatus::kModeSetFailed;
             return false;
@@ -688,7 +683,8 @@ class Sx127x {
 
         if (!ApplyFrequency(config_.frequency_hz) ||
             !ApplyTxPower(config_.tx_power_dbm, config_.use_pa_boost) ||
-            !ApplyModemConfig() || !ApplyPreambleAndSync() || !ApplyInvertIq()) {
+            !ApplyModemConfig() || !ApplyPreambleAndSync() ||
+            !ApplyInvertIq()) {
             last_init_status_ = InitStatus::kConfigWriteFailed;
             return false;
         }
@@ -1064,10 +1060,9 @@ class Sx127x {
             *out_meta = ComputeRxMetadata(raw_rssi, raw_snr, !kCrcError);
         }
 
-        (void)hal_.WriteReg(
-            kRegIrqFlags,
-            static_cast<uint8_t>(kIrqRxDone | kIrqPayloadCrcError |
-                                 kIrqValidHeader));
+        (void)hal_.WriteReg(kRegIrqFlags, static_cast<uint8_t>(
+                                              kIrqRxDone | kIrqPayloadCrcError |
+                                              kIrqValidHeader));
         out_len = nb_bytes;
         ++rx_count_;
         return true;
@@ -1282,8 +1277,8 @@ class Sx127x {
             }
             const uint8_t kOutPower = static_cast<uint8_t>(
                 kHighPower ? (kClamped - 5) : (kClamped - 2));
-            const uint8_t kPaConfig =
-                static_cast<uint8_t>(0x80U | (0x07U << 4U) | (kOutPower & 0x0FU));
+            const uint8_t kPaConfig = static_cast<uint8_t>(
+                0x80U | (0x07U << 4U) | (kOutPower & 0x0FU));
             return hal_.WriteReg(kRegPaConfig, kPaConfig);
         }
 
@@ -1320,7 +1315,8 @@ class Sx127x {
         const bool kLdro = NeedsLowDataRateOptimize(config_.spreading_factor,
                                                     config_.bandwidth);
         // AgcAutoOn = bit 2 (0x04), LowDataRateOptimize = bit 3 (0x08).
-        const uint8_t kCfg3 = static_cast<uint8_t>(0x04U | (kLdro ? 0x08U : 0x00U));
+        const uint8_t kCfg3 =
+            static_cast<uint8_t>(0x04U | (kLdro ? 0x08U : 0x00U));
 
         const bool kIsSf6 =
             config_.spreading_factor == LoRaSpreadingFactor::kSf6;
@@ -1346,10 +1342,8 @@ class Sx127x {
     }
 
     bool ApplyInvertIq() {
-        return hal_.WriteReg(kRegInvertIq,
-                             config_.invert_iq ? 0x67U : 0x27U) &&
-               hal_.WriteReg(kRegInvertIq2,
-                             config_.invert_iq ? 0x19U : 0x1DU);
+        return hal_.WriteReg(kRegInvertIq, config_.invert_iq ? 0x67U : 0x27U) &&
+               hal_.WriteReg(kRegInvertIq2, config_.invert_iq ? 0x19U : 0x1DU);
     }
 
     bool VerifyConfiguration() {
@@ -1362,10 +1356,9 @@ class Sx127x {
             !hal_.ReadReg(kRegSyncWord, sync_rb)) {
             return false;
         }
-        const uint32_t kActualFrf =
-            (static_cast<uint32_t>(frf_rb[0]) << 16U) |
-            (static_cast<uint32_t>(frf_rb[1]) << 8U) |
-            static_cast<uint32_t>(frf_rb[2]);
+        const uint32_t kActualFrf = (static_cast<uint32_t>(frf_rb[0]) << 16U) |
+                                    (static_cast<uint32_t>(frf_rb[1]) << 8U) |
+                                    static_cast<uint32_t>(frf_rb[2]);
         return kActualFrf == kExpectedFrf &&
                cfg1_rb == ExpectedModemConfig1() &&
                sync_rb == config_.sync_word;

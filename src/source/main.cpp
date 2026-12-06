@@ -13,8 +13,11 @@
 #include "pico/stdio_usb.h"
 #include "pico/stdlib.h"
 #include "pico/unique_id.h"
+#include "tusb.h"
 
 namespace {
+
+constexpr bool kEnableLora = false;
 
 struct I2cCandidate {
     i2c_inst_t* bus;
@@ -132,7 +135,11 @@ class Map2DHud {
 
         ClearTrail();
         SetStatusText("BOOT", bhl::color::kYellow);
-        SetLoraStatusText("LORA:INIT", bhl::color::kYellow);
+        if constexpr (kEnableLora) {
+            SetLoraStatusText("LORA:INIT", bhl::color::kYellow);
+        } else {
+            SetLoraStatusText("LORA:OFF", bhl::color::Rgb565(140, 155, 170));
+        }
         RenderAll(tft, env, {}, bhl::TiltZone::kDeadzone, kWorldExtentM,
                   []() {});
     }
@@ -169,8 +176,8 @@ class Map2DHud {
         last_extent_ = extent_m;
 
         // Hysteresis step-out zoom: stays locked at constant scale for 60 FPS
-        // dirty-rect rendering and only zooms out when approaching screen edges,
-        // keeping the entire trace visible on screen.
+        // dirty-rect rendering and only zooms out when approaching screen
+        // edges, keeping the entire trace visible on screen.
         const float kNextScale = ComputeStepOutScale(pos_m, current_scale_);
         if (kNextScale < current_scale_) {
             current_scale_ = kNextScale;
@@ -190,7 +197,7 @@ class Map2DHud {
 
         const bool kZoomChanged =
             (rendered_scale_ <= 0.0F) ||
-            (std::fabs(current_scale_ - rendered_scale_) > 0.05F);
+            (std::fabs(current_scale_ - rendered_scale_) > 1e-4F);
         if (kZoomChanged) {
             RenderAll(tft, env, pos_m, zone, extent_m,
                       std::forward<ImuStepFn>(imu_step));
@@ -199,10 +206,10 @@ class Map2DHud {
 
         const int32_t kDistDm = static_cast<int32_t>(
             std::lround(std::hypot(pos_m.x, pos_m.y) * 10.0F));
-        const bool kPosMoved = ((kDotSxFp >> 2) != (rendered_dot_sx_fp_ >> 2)) ||
-                               ((kDotSyFp >> 2) != (rendered_dot_sy_fp_ >> 2)) ||
-                               (kDotR != rendered_dot_r_) ||
-                               (kDotColor != rendered_dot_color_);
+        const bool kPosMoved =
+            ((kDotSxFp >> 2) != (rendered_dot_sx_fp_ >> 2)) ||
+            ((kDotSyFp >> 2) != (rendered_dot_sy_fp_ >> 2)) ||
+            (kDotR != rendered_dot_r_) || (kDotColor != rendered_dot_color_);
         if (!kPosMoved && !kAddedTrail && kDistDm == rendered_dist_dm_) {
             return;
         }
@@ -249,16 +256,17 @@ class Map2DHud {
             } else {
                 RenderRectRegion(tft, old_r.x0, old_r.y0,
                                  static_cast<int16_t>(old_r.x1 - old_r.x0),
-                                 static_cast<int16_t>(old_r.y1 - old_r.y0),
-                                 env, pos_m, zone, extent_m);
+                                 static_cast<int16_t>(old_r.y1 - old_r.y0), env,
+                                 pos_m, zone, extent_m);
                 RenderRectRegion(tft, new_r.x0, new_r.y0,
                                  static_cast<int16_t>(new_r.x1 - new_r.x0),
-                                 static_cast<int16_t>(new_r.y1 - new_r.y0),
-                                 env, pos_m, zone, extent_m);
+                                 static_cast<int16_t>(new_r.y1 - new_r.y0), env,
+                                 pos_m, zone, extent_m);
             }
         }
 
-        // Update top HUD widgets whose fade state toggled when dot entered/exited.
+        // Update top HUD widgets whose fade state toggled when dot
+        // entered/exited.
         const uint8_t kOverlapMask =
             ComputeTopHudOverlapMask(dot_sx_f, dot_sy_f, kDotR);
         const uint8_t kToggledMask = kOverlapMask ^ rendered_hud_overlap_mask_;
@@ -268,7 +276,8 @@ class Map2DHud {
                                  pos_m, zone, extent_m);
             }
             for (size_t i = 0U; i < 5U; ++i) {
-                if ((kToggledMask & static_cast<uint8_t>(1U << (i + 1U))) != 0U) {
+                if ((kToggledMask & static_cast<uint8_t>(1U << (i + 1U))) !=
+                    0U) {
                     const int16_t kX = static_cast<int16_t>(
                         kEnvStartX +
                         static_cast<int16_t>(i) * (kEnvColW + kEnvColGap));
@@ -279,18 +288,18 @@ class Map2DHud {
         }
         rendered_hud_overlap_mask_ = kOverlapMask;
 
-        const bool kLoraOverlap = RectOverlapsCircle(
-            kLoraX, kLoraY, kLoraW, kLoraH, dot_sx_f, dot_sy_f,
-            static_cast<float>(kDotR + 7));
+        const bool kLoraOverlap =
+            RectOverlapsCircle(kLoraX, kLoraY, kLoraW, kLoraH, dot_sx_f,
+                               dot_sy_f, static_cast<float>(kDotR + 7));
         if (kLoraOverlap != rendered_lora_overlap_) {
             RenderRectRegion(tft, kLoraX, kLoraY, kLoraW, kLoraH, env, pos_m,
                              zone, extent_m);
         }
         rendered_lora_overlap_ = kLoraOverlap;
 
-        const bool kInfoOverlap = RectOverlapsCircle(
-            kInfoX, kInfoY, kInfoW, kInfoH, dot_sx_f, dot_sy_f,
-            static_cast<float>(kDotR + 7));
+        const bool kInfoOverlap =
+            RectOverlapsCircle(kInfoX, kInfoY, kInfoW, kInfoH, dot_sx_f,
+                               dot_sy_f, static_cast<float>(kDotR + 7));
         if (kDistDm != rendered_dist_dm_ ||
             kInfoOverlap != rendered_info_overlap_) {
             RenderRectRegion(tft, kInfoX, kInfoY, kInfoW, kInfoH, env, pos_m,
@@ -334,7 +343,8 @@ class Map2DHud {
         trail_bits_{};
     size_t trail_count_ = 0U;
 
-    // Precomputed per-scale 2D grid/circle cache (zero float inside pixel loops).
+    // Precomputed per-scale 2D grid/circle cache (zero float inside pixel
+    // loops).
     std::array<uint16_t, kScreenH> bg_row_col_{};
     std::array<uint16_t, kScreenH> row_base_col_{};
     std::array<uint8_t, kScreenH> h_line_type_{};
@@ -370,8 +380,9 @@ class Map2DHud {
     static constexpr uint16_t kMinorCol = bhl::color::Rgb565(22, 52, 84);
     static constexpr uint16_t kMajorCol = bhl::color::Rgb565(34, 84, 128);
     static constexpr uint16_t kAxisCol = bhl::color::Rgb565(48, 122, 165);
-    static constexpr uint16_t kOriginRingCol = bhl::color::Rgb565(48, 200, 255);
-    static constexpr uint16_t kInnerRingCol = bhl::color::Rgb565(28, 112, 160);
+    static constexpr uint16_t kOriginRingCol =
+        bhl::color::Rgb565(135, 225, 255);
+    static constexpr uint16_t kInnerRingCol = bhl::color::Rgb565(64, 155, 215);
 
     static Rect MakeBox(int16_t x0, int16_t y0, int16_t x1, int16_t y1) {
         return {
@@ -413,13 +424,11 @@ class Map2DHud {
         const float kMinorPx = kMinorStep * scale;
         const float kMinorVis =
             std::clamp((kMinorPx - 14.0F) / 22.0F, 0.0F, 1.0F);
-        minor_alpha_ =
-            static_cast<uint8_t>(std::lround(kMinorVis * 145.0F));
+        minor_alpha_ = static_cast<uint8_t>(std::lround(kMinorVis * 145.0F));
 
         h_line_type_.fill(0U);
-        const int32_t kVMin = static_cast<int32_t>(
-            std::ceil((kMapCenterY - static_cast<float>(kScreenH - 1)) /
-                      kMinorPx));
+        const int32_t kVMin = static_cast<int32_t>(std::ceil(
+            (kMapCenterY - static_cast<float>(kScreenH - 1)) / kMinorPx));
         const int32_t kVMax =
             static_cast<int32_t>(std::floor(kMapCenterY / kMinorPx));
         for (int32_t v = kVMin; v <= kVMax; ++v) {
@@ -486,7 +495,7 @@ class Map2DHud {
 
         outer_r_px_ = static_cast<int32_t>(std::lround(kOriginRadiusM * scale));
         inner_r_px_ = static_cast<int32_t>(std::lround(kInnerRingM * scale));
-        show_inner_ring_ = (kInnerRingM * scale >= 12.0F);
+        show_inner_ring_ = (kInnerRingM * scale >= 6.0F);
 
         for (size_t i = 0U; i < trail_count_; ++i) {
             float sx = 0.0F;
@@ -511,7 +520,8 @@ class Map2DHud {
 
         EnsureScaleCache(current_scale_);
 
-        for (int16_t y = 0; y < kScreenH; y = static_cast<int16_t>(y + kStripH)) {
+        for (int16_t y = 0; y < kScreenH;
+             y = static_cast<int16_t>(y + kStripH)) {
             RenderRectRegion(tft, 0, y, kScreenW, kStripH, env, pos_m, zone,
                              extent_m);
             imu_step();
@@ -522,14 +532,19 @@ class Map2DHud {
         float dot_sy_f = 0.0F;
         WorldToScreen(pos_m.x, pos_m.y, current_scale_, dot_sx_f, dot_sy_f);
         rendered_scale_ = current_scale_;
-        rendered_dot_sx_fp_ = static_cast<int32_t>(std::lround(dot_sx_f * 16.0F));
-        rendered_dot_sy_fp_ = static_cast<int32_t>(std::lround(dot_sy_f * 16.0F));
+        rendered_dot_sx_fp_ =
+            static_cast<int32_t>(std::lround(dot_sx_f * 16.0F));
+        rendered_dot_sy_fp_ =
+            static_cast<int32_t>(std::lround(dot_sy_f * 16.0F));
         rendered_dot_r_ = (current_scale_ > 24.0F) ? 5 : 4;
         rendered_dot_color_ = ComputeDotColor();
         rendered_dist_dm_ = static_cast<int32_t>(
             std::lround(std::hypot(pos_m.x, pos_m.y) * 10.0F));
         rendered_hud_overlap_mask_ =
             ComputeTopHudOverlapMask(dot_sx_f, dot_sy_f, rendered_dot_r_);
+        rendered_lora_overlap_ = RectOverlapsCircle(
+            kLoraX, kLoraY, kLoraW, kLoraH, dot_sx_f, dot_sy_f,
+            static_cast<float>(rendered_dot_r_ + 7));
         rendered_info_overlap_ = RectOverlapsCircle(
             kInfoX, kInfoY, kInfoW, kInfoH, dot_sx_f, dot_sy_f,
             static_cast<float>(rendered_dot_r_ + 7));
@@ -600,6 +615,8 @@ class Map2DHud {
             SetTrailBit(x0, y0);
             SetTrailBit(static_cast<int16_t>(x0 + 1), y0);
             SetTrailBit(x0, static_cast<int16_t>(y0 + 1));
+            SetTrailBit(static_cast<int16_t>(x0 + 1),
+                        static_cast<int16_t>(y0 + 1));
             if (x0 == kX1 && y0 == kY1) {
                 break;
             }
@@ -689,8 +706,7 @@ class Map2DHud {
         }
         for (size_t i = 0U; i < 5U; ++i) {
             const int16_t kX = static_cast<int16_t>(
-                kEnvStartX +
-                static_cast<int16_t>(i) * (kEnvColW + kEnvColGap));
+                kEnvStartX + static_cast<int16_t>(i) * (kEnvColW + kEnvColGap));
             if (RectOverlapsCircle(kX, kBarY, kEnvColW, kBarH, dot_sx, dot_sy,
                                    kR)) {
                 mask |= static_cast<uint8_t>(1U << (i + 1U));
@@ -699,8 +715,8 @@ class Map2DHud {
         return mask;
     }
 
-    void RenderRectRegion(bhl::Display& tft, int16_t rx, int16_t ry,
-                          int16_t rw, int16_t rh, const EnvMetrics& env,
+    void RenderRectRegion(bhl::Display& tft, int16_t rx, int16_t ry, int16_t rw,
+                          int16_t rh, const EnvMetrics& env,
                           const bhl::Vec2f& pos_m, bhl::TiltZone zone,
                           float extent_m) {
         (void)zone;
@@ -722,8 +738,8 @@ class Map2DHud {
                 std::max<int16_t>(1, static_cast<int16_t>(kBufPixels / kW));
             for (int16_t y = kY0; y < kY1;
                  y = static_cast<int16_t>(y + kMaxChunkH)) {
-                const int16_t kChunkH =
-                    std::min<int16_t>(kMaxChunkH, static_cast<int16_t>(kY1 - y));
+                const int16_t kChunkH = std::min<int16_t>(
+                    kMaxChunkH, static_cast<int16_t>(kY1 - y));
                 RenderRectRegion(tft, kX0, y, kW, kChunkH, env, pos_m, zone,
                                  extent_m);
             }
@@ -744,12 +760,12 @@ class Map2DHud {
 
         uint16_t* buf = strip_buf_[active_buf_].data();
         DrawGridRect(kX0, kY0, kW, kH, buf);
-        DrawRingsRect(kX0, kY0, kW, kH, buf);
         DrawTrailRect(kX0, kY0, kW, kH, buf,
                       static_cast<int16_t>((kDotSxFp + 8) >> 4),
                       static_cast<int16_t>((kDotSyFp + 8) >> 4));
         DrawDotRect(kX0, kY0, kW, kH, buf, kDotSxFp, kDotSyFp, kDotR,
                     kDotColor);
+        DrawRingsRect(kX0, kY0, kW, kH, buf);
         DrawHudRect(kX0, kY0, kW, kH, buf, env, pos_m, dot_sx_f, dot_sy_f,
                     kDotR);
 
@@ -767,23 +783,7 @@ class Map2DHud {
             const uint8_t kHType = h_line_type_[kYIdx];
             uint16_t* row = buf + static_cast<size_t>(ly) * rw;
 
-            // Fast 32-bit word pair fill when alignment permits.
-            int16_t x = 0;
-            if ((reinterpret_cast<uintptr_t>(row) & 2U) != 0U && rw > 0) {
-                row[0] = kRowCol;
-                x = 1;
-            }
-            const uint32_t kPair = static_cast<uint32_t>(kRowCol) |
-                                   (static_cast<uint32_t>(kRowCol) << 16U);
-            auto* row32 = reinterpret_cast<uint32_t*>(row + x);
-            const int16_t kPairs = static_cast<int16_t>((rw - x) >> 1);
-            for (int16_t p = 0; p < kPairs; ++p) {
-                row32[p] = kPair;
-            }
-            x = static_cast<int16_t>(x + (kPairs << 1));
-            if (x < rw) {
-                row[x] = kRowCol;
-            }
+            std::fill_n(row, rw, kRowCol);
 
             const uint16_t kVMinorCol =
                 (minor_alpha_ > 12U)
@@ -827,17 +827,17 @@ class Map2DHud {
         const int32_t kMin4D2 = kQ2Lo * kQ2Lo;
         const int32_t kMax4D2 = kQ2Hi * kQ2Hi;
 
-        const int16_t kYStart = std::max<int16_t>(
-            ry, static_cast<int16_t>(kCenterYi - kROut));
-        const int16_t kYEnd = std::min<int16_t>(
-            static_cast<int16_t>(ry + rh - 1),
-            static_cast<int16_t>(kCenterYi + kROut));
+        const int16_t kYStart =
+            std::max<int16_t>(ry, static_cast<int16_t>(kCenterYi - kROut));
+        const int16_t kYEnd =
+            std::min<int16_t>(static_cast<int16_t>(ry + rh - 1),
+                              static_cast<int16_t>(kCenterYi + kROut));
 
         for (int16_t y = kYStart; y <= kYEnd; ++y) {
             const int32_t kDy = y - kCenterYi;
             const int32_t kDy2 = kDy * kDy;
-            const int32_t kXOut =
-                static_cast<int32_t>(IntSqrt(static_cast<uint32_t>(kROut2 - kDy2)));
+            const int32_t kXOut = static_cast<int32_t>(
+                IntSqrt(static_cast<uint32_t>(kROut2 - kDy2)));
             const int32_t kXIn = (std::abs(kDy) < kRIn)
                                      ? static_cast<int32_t>(IntSqrt(
                                            static_cast<uint32_t>(kRIn2 - kDy2)))
@@ -873,8 +873,9 @@ class Map2DHud {
             DrawSingleRingRect(rx, ry, rw, rh, buf, inner_r_px_, kInnerRingCol,
                                165U, false);
         }
-        DrawSingleRingRect(rx, ry, rw, rh, buf, outer_r_px_, kOriginRingCol,
-                           255U, true);
+        DrawSingleRingRect(rx, ry, rw, rh, buf,
+                           std::max<int32_t>(6, outer_r_px_), kOriginRingCol,
+                           225U, true);
     }
 
     static void PlotRectPixelAlpha(int16_t rx, int16_t ry, int16_t rw,
@@ -904,7 +905,7 @@ class Map2DHud {
         if (trail_count_ == 0U) {
             return;
         }
-        static constexpr uint16_t kTrailCol = bhl::color::Rgb565(32, 230, 175);
+        static constexpr uint16_t kTrailCol = bhl::color::Rgb565(64, 245, 150);
 
         const int16_t kWordStart = static_cast<int16_t>(rx >> 5);
         const int16_t kWordEnd = static_cast<int16_t>((rx + rw - 1) >> 5);
@@ -920,7 +921,8 @@ class Map2DHud {
                 }
                 const int16_t kBaseX = static_cast<int16_t>(w << 5);
                 if (kBaseX < rx) {
-                    bits &= (~uint32_t{0U}) << static_cast<unsigned>(rx - kBaseX);
+                    bits &= (~uint32_t{0U})
+                            << static_cast<unsigned>(rx - kBaseX);
                 }
                 if (kBaseX + 32 > rx + rw) {
                     const unsigned kKeep =
@@ -959,9 +961,11 @@ class Map2DHud {
         int32_t err = kDx + kDy;
         while (true) {
             PlotRectPixel(rx, ry, rw, rh, buf, x0, y0, kTrailCol);
+            PlotRectPixel(rx, ry, rw, rh, buf, static_cast<int16_t>(x0 + 1), y0,
+                          kTrailCol);
+            PlotRectPixel(rx, ry, rw, rh, buf, x0, static_cast<int16_t>(y0 + 1),
+                          kTrailCol);
             PlotRectPixel(rx, ry, rw, rh, buf, static_cast<int16_t>(x0 + 1),
-                          y0, kTrailCol);
-            PlotRectPixel(rx, ry, rw, rh, buf, x0,
                           static_cast<int16_t>(y0 + 1), kTrailCol);
             if (x0 == kX1 && y0 == kY1) {
                 break;
@@ -987,21 +991,24 @@ class Map2DHud {
 
         const int16_t kX0 =
             std::max<int16_t>(rx, static_cast<int16_t>(kCx - kRimR - 1));
-        const int16_t kX1 = std::min<int16_t>(
-            static_cast<int16_t>(rx + rw),
-            static_cast<int16_t>(kCx + kRimR + 2));
+        const int16_t kX1 =
+            std::min<int16_t>(static_cast<int16_t>(rx + rw),
+                              static_cast<int16_t>(kCx + kRimR + 2));
         const int16_t kY0 =
             std::max<int16_t>(ry, static_cast<int16_t>(kCy - kRimR - 1));
-        const int16_t kY1 = std::min<int16_t>(
-            static_cast<int16_t>(ry + rh),
-            static_cast<int16_t>(kCy + kRimR + 2));
+        const int16_t kY1 =
+            std::min<int16_t>(static_cast<int16_t>(ry + rh),
+                              static_cast<int16_t>(kCy + kRimR + 2));
         if (kX0 >= kX1 || kY0 >= kY1) {
             return;
         }
 
-        // Crisp, steady, non-blinking solid dot with dark rim for contrast.
+        // Crisp translucent position puck so underlying trail and origin rings
+        // remain visible as the dot passes over them.
+        const int32_t kInnerR = std::max<int32_t>(1, dot_r - 2) * 16;
         const int32_t kBodyR = static_cast<int32_t>(dot_r) * 16 - 4;
         const int32_t kRimRfp = static_cast<int32_t>(kRimR) * 16 + 4;
+        const int32_t kInnerR2 = kInnerR * kInnerR;
         const int32_t kBodyR2 = kBodyR * kBodyR;
         const int32_t kRimR2 = kRimRfp * kRimRfp;
         const int32_t kRimSpan = std::max<int32_t>(1, kRimR2 - kBodyR2);
@@ -1015,11 +1022,13 @@ class Map2DHud {
             for (int16_t x = kX0; x < kX1; ++x) {
                 const int32_t kDx = (static_cast<int32_t>(x) << 4) - dot_sx_fp;
                 const int32_t kD2 = kDx * kDx + kDy2;
-                if (kD2 <= kBodyR2) {
+                if (kD2 <= kInnerR2) {
+                    row[x - rx] = BlendRgb565(row[x - rx], dot_color, 115U);
+                } else if (kD2 <= kBodyR2) {
                     row[x - rx] = dot_color;
                 } else if (kD2 < kRimR2) {
-                    const uint8_t kA = static_cast<uint8_t>(
-                        ((kRimR2 - kD2) * 220) / kRimSpan);
+                    const uint8_t kA =
+                        static_cast<uint8_t>(((kRimR2 - kD2) * 220) / kRimSpan);
                     row[x - rx] = BlendRgb565(row[x - rx], kRimColor, kA);
                 }
             }
@@ -1029,28 +1038,25 @@ class Map2DHud {
     static bool RectOverlapsCircle(int16_t rx, int16_t ry, int16_t rw,
                                    int16_t rh, float cx, float cy,
                                    float radius) {
-        const float kNearX = std::clamp(cx, static_cast<float>(rx),
-                                        static_cast<float>(rx + rw));
-        const float kNearY = std::clamp(cy, static_cast<float>(ry),
-                                        static_cast<float>(ry + rh));
+        const float kNearX =
+            std::clamp(cx, static_cast<float>(rx), static_cast<float>(rx + rw));
+        const float kNearY =
+            std::clamp(cy, static_cast<float>(ry), static_cast<float>(ry + rh));
         const float kDx = cx - kNearX;
         const float kDy = cy - kNearY;
         return (kDx * kDx + kDy * kDy) <= (radius * radius);
     }
 
     static void DrawGlassBoxRect(int16_t rx, int16_t ry, int16_t rw, int16_t rh,
-                                 uint16_t* buf, int16_t x, int16_t y,
-                                 int16_t w, int16_t h, uint8_t fill_alpha,
-                                 uint16_t border_color,
-                                 uint8_t border_alpha) {
+                                 uint16_t* buf, int16_t x, int16_t y, int16_t w,
+                                 int16_t h, uint8_t fill_alpha,
+                                 uint16_t border_color, uint8_t border_alpha) {
         const int16_t kY0 = std::max<int16_t>(ry, y);
-        const int16_t kY1 =
-            std::min<int16_t>(static_cast<int16_t>(ry + rh),
-                              static_cast<int16_t>(y + h));
+        const int16_t kY1 = std::min<int16_t>(static_cast<int16_t>(ry + rh),
+                                              static_cast<int16_t>(y + h));
         const int16_t kX0 = std::max<int16_t>(rx, x);
-        const int16_t kX1 =
-            std::min<int16_t>(static_cast<int16_t>(rx + rw),
-                              static_cast<int16_t>(x + w));
+        const int16_t kX1 = std::min<int16_t>(static_cast<int16_t>(rx + rw),
+                                              static_cast<int16_t>(x + w));
         if (kY0 >= kY1 || kX0 >= kX1) {
             return;
         }
@@ -1112,8 +1118,8 @@ class Map2DHud {
         }
         int16_t cx = x;
         while (*text != '\0') {
-            DrawAlphaCharRect(rx, ry, rw, rh, buf, cx, y, *text, fg,
-                              text_alpha, shadow_alpha);
+            DrawAlphaCharRect(rx, ry, rw, rh, buf, cx, y, *text, fg, text_alpha,
+                              shadow_alpha);
             cx = static_cast<int16_t>(cx + 6);
             ++text;
         }
@@ -1173,7 +1179,7 @@ class Map2DHud {
                 "TEMP", "HUM", "PRES", "CO2", "GAS",
             };
             static constexpr std::array<uint16_t, 5> kColors = {
-                bhl::color::kWhite, bhl::color::kCyan, bhl::color::kYellow,
+                bhl::color::kWhite, bhl::color::kCyan,  bhl::color::kYellow,
                 bhl::color::kGreen, bhl::color::kGreen,
             };
 
@@ -1210,11 +1216,11 @@ class Map2DHud {
             }
         }
 
-        if (ry + rh > kLoraY && ry < kLoraY + kLoraH &&
-            rx + rw > kLoraX && rx < kLoraX + kLoraW) {
-            const bool kDotOverlap = RectOverlapsCircle(
-                kLoraX, kLoraY, kLoraW, kLoraH, dot_sx, dot_sy,
-                static_cast<float>(dot_r + 7));
+        if (ry + rh > kLoraY && ry < kLoraY + kLoraH && rx + rw > kLoraX &&
+            rx < kLoraX + kLoraW) {
+            const bool kDotOverlap =
+                RectOverlapsCircle(kLoraX, kLoraY, kLoraW, kLoraH, dot_sx,
+                                   dot_sy, static_cast<float>(dot_r + 7));
             const uint8_t kFillAlpha = kDotOverlap ? 18U : 68U;
             const uint8_t kBorderAlpha = kDotOverlap ? 42U : 96U;
             const uint8_t kTextAlpha = kDotOverlap ? 90U : 220U;
@@ -1230,11 +1236,11 @@ class Map2DHud {
                                       kTextAlpha, kShadowAlpha);
         }
 
-        if (ry + rh > kInfoY && ry < kInfoY + kInfoH &&
-            rx + rw > kInfoX && rx < kInfoX + kInfoW) {
-            const bool kDotOverlap = RectOverlapsCircle(
-                kInfoX, kInfoY, kInfoW, kInfoH, dot_sx, dot_sy,
-                static_cast<float>(dot_r + 7));
+        if (ry + rh > kInfoY && ry < kInfoY + kInfoH && rx + rw > kInfoX &&
+            rx < kInfoX + kInfoW) {
+            const bool kDotOverlap =
+                RectOverlapsCircle(kInfoX, kInfoY, kInfoW, kInfoH, dot_sx,
+                                   dot_sy, static_cast<float>(dot_r + 7));
             const uint8_t kFillAlpha = kDotOverlap ? 18U : 68U;
             const uint8_t kBorderAlpha = kDotOverlap ? 42U : 96U;
             const uint8_t kTextAlpha = kDotOverlap ? 90U : 215U;
@@ -1272,21 +1278,23 @@ void ScanDefaultBusDiag(int& sda_idle, int& scl_idle, int& found_addr) {
     sda_idle = gpio_get(PICO_DEFAULT_I2C_SDA_PIN) ? 1 : 0;
     scl_idle = gpio_get(PICO_DEFAULT_I2C_SCL_PIN) ? 1 : 0;
 
-    i2c_init(i2c0, 100000U);
-    gpio_set_function(PICO_DEFAULT_I2C_SDA_PIN, GPIO_FUNC_I2C);
-    gpio_set_function(PICO_DEFAULT_I2C_SCL_PIN, GPIO_FUNC_I2C);
-    gpio_pull_up(PICO_DEFAULT_I2C_SDA_PIN);
-    gpio_pull_up(PICO_DEFAULT_I2C_SCL_PIN);
-
     found_addr = -1;
-    for (uint8_t addr = 0x08U; addr <= 0x77U; ++addr) {
-        uint8_t rx = 0U;
-        if (i2c_read_timeout_us(i2c0, addr, &rx, 1U, false, 2000U) == 1) {
-            found_addr = static_cast<int>(addr);
-            break;
+    if (sda_idle != 0 && scl_idle != 0) {
+        i2c_init(i2c0, 100000U);
+        gpio_set_function(PICO_DEFAULT_I2C_SDA_PIN, GPIO_FUNC_I2C);
+        gpio_set_function(PICO_DEFAULT_I2C_SCL_PIN, GPIO_FUNC_I2C);
+        gpio_pull_up(PICO_DEFAULT_I2C_SDA_PIN);
+        gpio_pull_up(PICO_DEFAULT_I2C_SCL_PIN);
+
+        for (uint8_t addr = 0x08U; addr <= 0x77U; ++addr) {
+            uint8_t rx = 0U;
+            if (i2c_read_timeout_us(i2c0, addr, &rx, 1U, false, 400U) == 1) {
+                found_addr = static_cast<int>(addr);
+                break;
+            }
         }
+        i2c_deinit(i2c0);
     }
-    i2c_deinit(i2c0);
     gpio_deinit(PICO_DEFAULT_I2C_SDA_PIN);
     gpio_deinit(PICO_DEFAULT_I2C_SCL_PIN);
 }
@@ -1321,6 +1329,7 @@ bool TryProbeAndInitSensor(bhl::Mpu6050GyroOrientation& tracker,
         bus_cfg.sda_pin = kCand.sda;
         bus_cfg.scl_pin = kCand.scl;
         bus_cfg.baudrate_hz = kCand.baudrate_hz;
+        bus_cfg.timeout_us = 3'000U;
         tracker.Sensor().SetHal(bhl::PicoI2cHal(bus_cfg));
 
         if (tracker.ProbeAndInit(kCfg)) {
@@ -1348,9 +1357,8 @@ void EmitSearchingDiag(const char* default_err) {
             "#STATUS,SEARCHING (GP4/GP5: %s sda=%d scl=%d scan=0x%02X)\n",
             default_err, sda_idle, scl_idle, found_addr);
     } else {
-        std::printf(
-            "#STATUS,SEARCHING (GP4/GP5: %s sda=%d scl=%d scan=none)\n",
-            default_err, sda_idle, scl_idle);
+        std::printf("#STATUS,SEARCHING (GP4/GP5: %s sda=%d scl=%d scan=none)\n",
+                    default_err, sda_idle, scl_idle);
     }
     std::fflush(stdout);
 }
@@ -1392,7 +1400,8 @@ int16_t ComputeBoardDeviceId() {
 class LoraLink {
   public:
     static constexpr uint32_t kAutoTxPeriodMs = 3000U;
-    static constexpr uint32_t kInitRetryMs = 2000U;
+    static constexpr uint32_t kInitRetryMinMs = 2000U;
+    static constexpr uint32_t kInitRetryMaxMs = 10000U;
     static constexpr uint32_t kTxTimeoutMs = 2000U;
 
     bool InitOrRetry(absolute_time_t now, bhl::Display& tft, bool tft_ok,
@@ -1400,9 +1409,8 @@ class LoraLink {
         if (ready_) {
             return true;
         }
-        if (!force &&
-            absolute_time_diff_us(last_init_attempt_, now) <
-                static_cast<int64_t>(kInitRetryMs) * 1000) {
+        if (!force && absolute_time_diff_us(last_init_attempt_, now) <
+                          static_cast<int64_t>(init_retry_delay_ms_) * 1000) {
             return false;
         }
         last_init_attempt_ = now;
@@ -1410,18 +1418,26 @@ class LoraLink {
 
         const bhl::LoRaConfig kRfCfg = bhl::LoRaConfig::Default();
         if (!lora_.Init(kRfCfg)) {
-            if (stdio_usb_connected()) {
-                std::printf(
-                    "[LORA INIT ERR] status=%s chip_ver=0x%02X "
-                    "(expected 0x12). Check SPI0 GP16..GP21.\n",
-                    LoraInitStatusToString(lora_.LastInitStatus()),
-                    lora_.ChipVersion());
-                std::fflush(stdout);
+            const auto kErrStatus = lora_.LastInitStatus();
+            const uint8_t kChipVer = lora_.ChipVersion();
+            if (!init_err_logged_ || kErrStatus != last_err_status_ ||
+                kChipVer != last_err_chip_ver_) {
+                init_err_logged_ = true;
+                last_err_status_ = kErrStatus;
+                last_err_chip_ver_ = kChipVer;
+                if (stdio_usb_connected()) {
+                    std::printf(
+                        "[LORA INIT ERR] status=%s chip_ver=0x%02X "
+                        "(expected 0x12). Check SPI0 GP16..GP21.\n",
+                        LoraInitStatusToString(kErrStatus), kChipVer);
+                }
             }
+            init_retry_delay_ms_ =
+                std::min(init_retry_delay_ms_ * 2U, kInitRetryMaxMs);
             if (tft_ok) {
                 std::array<char, 32> msg{};
                 std::snprintf(msg.data(), msg.size(), "LORA:ERR 0x%02X",
-                              lora_.ChipVersion());
+                              kChipVer);
                 g_hud.SetLoraStatus(tft, msg.data(), bhl::color::kRed);
             }
             return false;
@@ -1430,6 +1446,8 @@ class LoraLink {
         (void)lora_.EnableDio0Irq();
         (void)lora_.StartReceive(true);
         ready_ = true;
+        init_err_logged_ = false;
+        init_retry_delay_ms_ = kInitRetryMinMs;
         tx_in_flight_ = false;
         prev_crc_errors_ = lora_.CrcErrorCount();
         last_auto_tx_ = now;
@@ -1450,7 +1468,8 @@ class LoraLink {
         auto_tx_ = false;
         if (tx_in_flight_) {
             if (stdio_usb_connected()) {
-                std::printf("[LORA RX] Active TX finishing, will enter RX...\n");
+                std::printf(
+                    "[LORA RX] Active TX finishing, will enter RX...\n");
                 std::fflush(stdout);
             }
             return true;
@@ -1570,16 +1589,15 @@ class LoraLink {
                 }
                 return;
             }
-            if (!kPollOk ||
-                absolute_time_diff_us(tx_started_at_, now) >=
-                    static_cast<int64_t>(kTxTimeoutMs) * 1000) {
+            if (!kPollOk || absolute_time_diff_us(tx_started_at_, now) >=
+                                static_cast<int64_t>(kTxTimeoutMs) * 1000) {
                 tx_in_flight_ = false;
                 (void)lora_.Standby();
                 (void)lora_.StartReceive(true);
                 if (stdio_usb_connected()) {
-                    std::printf("[LORA TX TIMEOUT] %s\n",
-                                bhl::SignalTypeToString(
-                                    pending_tx_pkt_.signal_type));
+                    std::printf(
+                        "[LORA TX TIMEOUT] %s\n",
+                        bhl::SignalTypeToString(pending_tx_pkt_.signal_type));
                     std::fflush(stdout);
                 }
                 if (tft_ok) {
@@ -1613,9 +1631,8 @@ class LoraLink {
             }
         }
 
-        if (auto_tx_ &&
-            absolute_time_diff_us(last_auto_tx_, now) >=
-                static_cast<int64_t>(kAutoTxPeriodMs) * 1000) {
+        if (auto_tx_ && absolute_time_diff_us(last_auto_tx_, now) >=
+                            static_cast<int64_t>(kAutoTxPeriodMs) * 1000) {
             static constexpr std::array<bhl::SignalType, 3> kCycleTypes = {
                 bhl::SignalType::kSosManual,
                 bhl::SignalType::kSosKinetic,
@@ -1649,15 +1666,19 @@ class LoraLink {
                         LoraInitStatusToString(lora_.LastInitStatus()),
                         lora_.ChipVersion(), static_cast<int>(device_id_));
         }
-        std::printf(" Pins : MISO=GP16 NSS=GP17 SCK=GP18 MOSI=GP19 "
-                    "RST=GP20 DIO0=GP21\n");
-        std::printf(" LoRa Keys: [r]=RX listen [t]=TX test packet [a]=auto-TX "
-                    "(%s)\n",
-                    auto_tx_ ? "ON" : "OFF");
-        std::printf("            [m]=SOS_MANUAL [k]=SOS_KINETIC [g]=SOS_GAS "
-                    "[l]=stats+RSSI\n");
-        std::printf(" IMU Keys : [z]=zero [p]=pos_reset [c]=cal [0..3]=rot "
-                    "[v]=toggle CSV [h]=help\n");
+        std::printf(
+            " Pins : MISO=GP16 NSS=GP17 SCK=GP18 MOSI=GP19 "
+            "RST=GP20 DIO0=GP21\n");
+        std::printf(
+            " LoRa Keys: [r]=RX listen [t]=TX test packet [a]=auto-TX "
+            "(%s)\n",
+            auto_tx_ ? "ON" : "OFF");
+        std::printf(
+            "            [m]=SOS_MANUAL [k]=SOS_KINETIC [g]=SOS_GAS "
+            "[l]=stats+RSSI\n");
+        std::printf(
+            " IMU Keys : [z]=zero [p]=pos_reset [c]=cal [0..3]=rot "
+            "[v]=toggle CSV [h]=help\n");
         std::printf("====================================================\n");
         std::fflush(stdout);
         last_banner_time_ = get_absolute_time();
@@ -1735,7 +1756,8 @@ class LoraLink {
                     static_cast<unsigned>(len), static_cast<int>(meta.rssi_dbm),
                     static_cast<double>(meta.snr_db));
                 for (size_t i = 0; i < len; ++i) {
-                    const unsigned char kCh = static_cast<unsigned char>(buf[i]);
+                    const unsigned char kCh =
+                        static_cast<unsigned char>(buf[i]);
                     std::putchar(std::isprint(kCh) ? static_cast<int>(kCh)
                                                    : '.');
                 }
@@ -1771,7 +1793,11 @@ class LoraLink {
     bool tx_in_flight_ = false;
     bool auto_tx_ = false;
     bool banner_printed_ = false;
+    bool init_err_logged_ = false;
     uint8_t auto_tx_idx_ = 0U;
+    uint8_t last_err_chip_ver_ = 0U;
+    uint32_t init_retry_delay_ms_ = kInitRetryMinMs;
+    bhl::LoRa::InitStatus last_err_status_ = bhl::LoRa::InitStatus::kOk;
     uint32_t prev_crc_errors_ = 0U;
     bhl::SosPacket pending_tx_pkt_{};
     absolute_time_t last_init_attempt_{};
@@ -1825,12 +1851,15 @@ int main() {
         g_hud.Init(tft, env);
     }
 
-    LoraLink lora_link;
-    const absolute_time_t kBootTime = get_absolute_time();
-    (void)lora_link.InitOrRetry(kBootTime, tft, kTftOk, true);
+    [[maybe_unused]] LoraLink lora_link;
+    if constexpr (kEnableLora) {
+        const absolute_time_t kBootTime = get_absolute_time();
+        (void)lora_link.InitOrRetry(kBootTime, tft, kTftOk, true);
+    }
 
     bhl::PicoI2cConfig i2c_cfg = bhl::PicoI2cConfig::Default();
     i2c_cfg.baudrate_hz = 400'000U;
+    i2c_cfg.timeout_us = 3'000U;
     bhl::Mpu6050GyroOrientation tracker(i2c_cfg);
 
     bhl::TiltDriveConfig drive_cfg = bhl::TiltDriveConfig::Default();
@@ -1903,12 +1932,16 @@ int main() {
     while (true) {
         const absolute_time_t kNow = get_absolute_time();
         const bool kUsbConnected = stdio_usb_connected();
-        if (kUsbConnected && !usb_was_connected) {
-            lora_link.MaybePrintBannerOnUsbConnect(kNow);
+        if constexpr (kEnableLora) {
+            if (kUsbConnected && !usb_was_connected) {
+                lora_link.MaybePrintBannerOnUsbConnect(kNow);
+            }
         }
         usb_was_connected = kUsbConnected;
 
-        lora_link.Poll(kNow, tft, kTftOk, kCyw43Ok);
+        if constexpr (kEnableLora) {
+            lora_link.Poll(kNow, tft, kTftOk, kCyw43Ok);
+        }
 
         const int kCmd = getchar_timeout_us(0);
         if (kCmd == 'z' || kCmd == 'Z') {
@@ -1921,10 +1954,11 @@ int main() {
                 tracker.ResetPosition();
                 if (kTftOk) {
                     g_hud.ClearTrail();
-                    g_hud.Render(tft, env, tracker.PositionM(),
-                                 tracker.CurrentTiltZone(),
-                                 tracker.GetTiltDriveConfig().room_half_extent_m,
-                                 0.01F, [&]() { (void)step_imu(); });
+                    g_hud.Render(
+                        tft, env, tracker.PositionM(),
+                        tracker.CurrentTiltZone(),
+                        tracker.GetTiltDriveConfig().room_half_extent_m, 0.01F,
+                        [&]() { (void)step_imu(); });
                 }
                 EmitStatus("POS_RESET");
             }
@@ -1953,29 +1987,43 @@ int main() {
                 EmitSearchingDiag(probe_err);
             }
         } else if (kCmd == 'r' || kCmd == 'R') {
-            pause_imu_csv_for_lora();
-            (void)lora_link.StartRxMode(kNow, tft, kTftOk);
+            if constexpr (kEnableLora) {
+                pause_imu_csv_for_lora();
+                (void)lora_link.StartRxMode(kNow, tft, kTftOk);
+            }
         } else if (kCmd == 't' || kCmd == 'T') {
-            pause_imu_csv_for_lora();
-            (void)lora_link.SendTestPacket(kNow, tft, kTftOk);
+            if constexpr (kEnableLora) {
+                pause_imu_csv_for_lora();
+                (void)lora_link.SendTestPacket(kNow, tft, kTftOk);
+            }
         } else if (kCmd == 'm' || kCmd == 'M') {
-            pause_imu_csv_for_lora();
-            (void)lora_link.SendSos(bhl::SignalType::kSosManual, kNow, tft,
-                                    kTftOk);
+            if constexpr (kEnableLora) {
+                pause_imu_csv_for_lora();
+                (void)lora_link.SendSos(bhl::SignalType::kSosManual, kNow, tft,
+                                        kTftOk);
+            }
         } else if (kCmd == 'k' || kCmd == 'K') {
-            pause_imu_csv_for_lora();
-            (void)lora_link.SendSos(bhl::SignalType::kSosKinetic, kNow, tft,
-                                    kTftOk);
+            if constexpr (kEnableLora) {
+                pause_imu_csv_for_lora();
+                (void)lora_link.SendSos(bhl::SignalType::kSosKinetic, kNow, tft,
+                                        kTftOk);
+            }
         } else if (kCmd == 'g' || kCmd == 'G') {
-            pause_imu_csv_for_lora();
-            (void)lora_link.SendSos(bhl::SignalType::kSosGas, kNow, tft,
-                                    kTftOk);
+            if constexpr (kEnableLora) {
+                pause_imu_csv_for_lora();
+                (void)lora_link.SendSos(bhl::SignalType::kSosGas, kNow, tft,
+                                        kTftOk);
+            }
         } else if (kCmd == 'a' || kCmd == 'A') {
-            pause_imu_csv_for_lora();
-            lora_link.ToggleAutoTx(kNow);
+            if constexpr (kEnableLora) {
+                pause_imu_csv_for_lora();
+                lora_link.ToggleAutoTx(kNow);
+            }
         } else if (kCmd == 'l' || kCmd == 'L') {
-            pause_imu_csv_for_lora();
-            lora_link.PrintStats();
+            if constexpr (kEnableLora) {
+                pause_imu_csv_for_lora();
+                lora_link.PrintStats();
+            }
         } else if (kCmd == 'v' || kCmd == 'V') {
             imu_csv_enabled = !imu_csv_enabled;
             if (stdio_usb_connected()) {
@@ -1984,7 +2032,9 @@ int main() {
                 std::fflush(stdout);
             }
         } else if (kCmd == 'h' || kCmd == 'H' || kCmd == '?') {
-            lora_link.PrintBanner();
+            if constexpr (kEnableLora) {
+                lora_link.PrintBanner();
+            }
         }
 
         if (!imu_ready) {
@@ -2026,10 +2076,11 @@ int main() {
         const int64_t kRenderPeriodUs = imu_ready ? 16'667 : 100'000;
         if (kTftOk &&
             absolute_time_diff_us(last_render_time, kNow) >= kRenderPeriodUs) {
-            const float kRenderDtS = std::clamp(
-                static_cast<float>(absolute_time_diff_us(last_render_time, kNow)) *
-                    1e-6F,
-                0.0005F, 0.1F);
+            const float kRenderDtS =
+                std::clamp(static_cast<float>(
+                               absolute_time_diff_us(last_render_time, kNow)) *
+                               1e-6F,
+                           0.0005F, 0.1F);
             last_render_time = kNow;
             g_hud.Render(tft, env, tracker.PositionM(),
                          tracker.CurrentTiltZone(),
@@ -2053,13 +2104,26 @@ int main() {
             const bhl::Vec3f kRate = tracker.LastGyroDps();
             const bhl::Vec2f kPos = tracker.PositionM();
             const bhl::Vec2f kVel = tracker.VelocityMps();
-            std::printf(
+            std::array<char, 160> csv_buf{};
+            const int kLen = std::snprintf(
+                csv_buf.data(), csv_buf.size(),
                 "%.5f,%.5f,%.5f,%.5f,%.2f,%.2f,%.2f,%.2f,%.2f,%.2f,"
                 "%.3f,%.3f,%.3f,%.3f,%.1f,%u\n",
-                kQ.w, kQ.x, kQ.y, kQ.z, kEuler.roll, kEuler.pitch, kEuler.yaw,
-                kRate.x, kRate.y, kRate.z, kPos.x, kPos.y, kVel.x, kVel.y,
-                tracker.TiltDeg(),
+                static_cast<double>(kQ.w), static_cast<double>(kQ.x),
+                static_cast<double>(kQ.y), static_cast<double>(kQ.z),
+                static_cast<double>(kEuler.roll),
+                static_cast<double>(kEuler.pitch),
+                static_cast<double>(kEuler.yaw), static_cast<double>(kRate.x),
+                static_cast<double>(kRate.y), static_cast<double>(kRate.z),
+                static_cast<double>(kPos.x), static_cast<double>(kPos.y),
+                static_cast<double>(kVel.x), static_cast<double>(kVel.y),
+                static_cast<double>(tracker.TiltDeg()),
                 static_cast<unsigned>(tracker.CurrentTiltZone()));
+            if (kLen > 0 && static_cast<size_t>(kLen) < csv_buf.size() &&
+                tud_cdc_write_available() >= static_cast<uint32_t>(kLen)) {
+                (void)std::fwrite(csv_buf.data(), 1U, static_cast<size_t>(kLen),
+                                  stdout);
+            }
         }
     }
 }

@@ -24,4 +24,3 @@ IndentCaseLabels: true
 SortIncludes: CaseSensitive
 DerivePointerAlignment: false
 PointerAlignment: Left
-...
