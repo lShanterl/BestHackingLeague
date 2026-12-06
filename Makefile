@@ -1,4 +1,4 @@
-.PHONY: all upload format format-check tidy check install-hooks test
+.PHONY: all upload upload-lora-test format format-check tidy check install-hooks test
 
 TARGET := bhl
 UF2 := build/$(TARGET).uf2
@@ -30,6 +30,9 @@ upload: all
 		echo "Hold BOOTSEL while plugging in the Pico, or add a udev rule for RP2040 USB (2e8a:0003)." >&2; \
 		exit 1; \
 	fi
+
+upload-lora-test: all
+	$(MAKE) upload UF2=build/lora_test.uf2
 
 format:
 ifneq ($(strip $(ALL_FILES)),)
