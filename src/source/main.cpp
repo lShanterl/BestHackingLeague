@@ -1,11 +1,13 @@
 #include <algorithm>
 #include <array>
+#include <cctype>
 #include <cmath>
 #include <cstdint>
 #include <cstdio>
 #include <cstdlib>
 
 #include "display_driver.hpp"
+#include "lora.hpp"
 #include "mpu6050_driver.hpp"
 #include "pico/cyw43_arch.h"
 #include "pico/stdio_usb.h"
@@ -102,6 +104,11 @@ class Map2DHud {
     static constexpr int16_t kEnvColW = 49;
     static constexpr int16_t kEnvColGap = 2;
 
+    static constexpr int16_t kLoraX = 4;
+    static constexpr int16_t kLoraY = 221;
+    static constexpr int16_t kLoraW = 192;
+    static constexpr int16_t kLoraH = 15;
+
     static constexpr int16_t kInfoX = 200;
     static constexpr int16_t kInfoY = 221;
     static constexpr int16_t kInfoW = 116;
@@ -124,6 +131,7 @@ class Map2DHud {
 
         ClearTrail();
         SetStatusText("BOOT", bhl::color::kYellow);
+        SetLoraStatusText("LORA:INIT", bhl::color::kYellow);
         RenderAll(tft, env, {}, bhl::TiltZone::kDeadzone, kWorldExtentM,
                   []() {});
     }
@@ -139,6 +147,13 @@ class Map2DHud {
     void SetStatus(bhl::Display& tft, const char* status, uint16_t color) {
         SetStatusText(status, color);
         RenderRectRegion(tft, kStatusX, kBarY, kStatusW, kBarH, last_env_,
+                         last_pos_, last_zone_, last_extent_);
+        tft.Flush();
+    }
+
+    void SetLoraStatus(bhl::Display& tft, const char* text, uint16_t color) {
+        SetLoraStatusText(text, color);
+        RenderRectRegion(tft, kLoraX, kLoraY, kLoraW, kLoraH, last_env_,
                          last_pos_, last_zone_, last_extent_);
         tft.Flush();
     }
@@ -263,6 +278,15 @@ class Map2DHud {
         }
         rendered_hud_overlap_mask_ = kOverlapMask;
 
+        const bool kLoraOverlap = RectOverlapsCircle(
+            kLoraX, kLoraY, kLoraW, kLoraH, dot_sx_f, dot_sy_f,
+            static_cast<float>(kDotR + 7));
+        if (kLoraOverlap != rendered_lora_overlap_) {
+            RenderRectRegion(tft, kLoraX, kLoraY, kLoraW, kLoraH, env, pos_m,
+                             zone, extent_m);
+        }
+        rendered_lora_overlap_ = kLoraOverlap;
+
         const bool kInfoOverlap = RectOverlapsCircle(
             kInfoX, kInfoY, kInfoW, kInfoH, dot_sx_f, dot_sy_f,
             static_cast<float>(kDotR + 7));
@@ -323,6 +347,8 @@ class Map2DHud {
 
     std::array<char, 8> status_text_{};
     uint16_t status_color_ = bhl::color::kYellow;
+    std::array<char, 32> lora_text_{};
+    uint16_t lora_color_ = bhl::color::kYellow;
 
     EnvMetrics last_env_{};
     bhl::Vec2f last_pos_{};
@@ -337,6 +363,7 @@ class Map2DHud {
     uint16_t rendered_dot_color_ = bhl::color::kCyan;
     int32_t rendered_dist_dm_ = 0;
     uint8_t rendered_hud_overlap_mask_ = 0U;
+    bool rendered_lora_overlap_ = false;
     bool rendered_info_overlap_ = false;
 
     static constexpr uint16_t kMinorCol = bhl::color::Rgb565(22, 52, 84);
@@ -366,6 +393,12 @@ class Map2DHud {
         std::snprintf(status_text_.data(), status_text_.size(), "%s",
                       (status != nullptr) ? status : "");
         status_color_ = color;
+    }
+
+    void SetLoraStatusText(const char* text, uint16_t color) {
+        std::snprintf(lora_text_.data(), lora_text_.size(), "%s",
+                      (text != nullptr) ? text : "");
+        lora_color_ = color;
     }
 
     void EnsureScaleCache(float scale) {
@@ -1176,6 +1209,26 @@ class Map2DHud {
             }
         }
 
+        if (ry + rh > kLoraY && ry < kLoraY + kLoraH &&
+            rx + rw > kLoraX && rx < kLoraX + kLoraW) {
+            const bool kDotOverlap = RectOverlapsCircle(
+                kLoraX, kLoraY, kLoraW, kLoraH, dot_sx, dot_sy,
+                static_cast<float>(dot_r + 7));
+            const uint8_t kFillAlpha = kDotOverlap ? 18U : 68U;
+            const uint8_t kBorderAlpha = kDotOverlap ? 42U : 96U;
+            const uint8_t kTextAlpha = kDotOverlap ? 90U : 220U;
+            const uint8_t kShadowAlpha = kDotOverlap ? 0U : 110U;
+
+            static constexpr uint16_t kHudBorder =
+                bhl::color::Rgb565(64, 128, 168);
+            DrawGlassBoxRect(rx, ry, rw, rh, buf, kLoraX, kLoraY, kLoraW,
+                             kLoraH, kFillAlpha, kHudBorder, kBorderAlpha);
+            DrawCenteredAlphaTextRect(rx, ry, rw, rh, buf, kLoraX, kLoraW,
+                                      static_cast<int16_t>(kLoraY + 4),
+                                      lora_text_.data(), lora_color_,
+                                      kTextAlpha, kShadowAlpha);
+        }
+
         if (ry + rh > kInfoY && ry < kInfoY + kInfoH &&
             rx + rw > kInfoX && rx < kInfoX + kInfoW) {
             const bool kDotOverlap = RectOverlapsCircle(
@@ -1256,55 +1309,389 @@ bhl::Mpu6050GyroConfig MakeHighRateGyroConfig() {
     return cfg;
 }
 
-void WaitForSensor(bhl::Mpu6050GyroOrientation& tracker,
-                   I2cCandidate& active_bus, bool cyw43_ok, bhl::Display& tft,
-                   bool tft_ok) {
-    if (tft_ok) {
-        g_hud.SetStatus(tft, "WAIT", bhl::color::kRed);
-    }
+bool TryProbeAndInitSensor(bhl::Mpu6050GyroOrientation& tracker,
+                           I2cCandidate& active_bus, const char*& default_err) {
     const bhl::Mpu6050GyroConfig kCfg = MakeHighRateGyroConfig();
-    bool led = false;
-    while (true) {
-        led = !led;
-        SetBoardLed(cyw43_ok, led);
-        const char* default_err = "unknown";
-        for (size_t i = 0U; i < kI2cCandidates.size(); ++i) {
-            const I2cCandidate kCand = kI2cCandidates[i];
-            bhl::PicoI2cConfig bus_cfg = bhl::PicoI2cConfig::Default();
-            bus_cfg.i2c = kCand.bus;
-            bus_cfg.sda_pin = kCand.sda;
-            bus_cfg.scl_pin = kCand.scl;
-            bus_cfg.baudrate_hz = kCand.baudrate_hz;
-            tracker.Sensor().SetHal(bhl::PicoI2cHal(bus_cfg));
+    default_err = "unknown";
+    for (size_t i = 0U; i < kI2cCandidates.size(); ++i) {
+        const I2cCandidate kCand = kI2cCandidates[i];
+        bhl::PicoI2cConfig bus_cfg = bhl::PicoI2cConfig::Default();
+        bus_cfg.i2c = kCand.bus;
+        bus_cfg.sda_pin = kCand.sda;
+        bus_cfg.scl_pin = kCand.scl;
+        bus_cfg.baudrate_hz = kCand.baudrate_hz;
+        tracker.Sensor().SetHal(bhl::PicoI2cHal(bus_cfg));
 
-            if (tracker.ProbeAndInit(kCfg)) {
-                active_bus = kCand;
-                return;
-            }
-            if (i == 0U) {
-                default_err = tracker.Sensor().LastInitStatusStr();
-            }
-            tracker.Sensor().Deinit();
+        if (tracker.ProbeAndInit(kCfg)) {
+            active_bus = kCand;
+            return true;
         }
-        if (stdio_usb_connected()) {
-            int sda_idle = -1;
-            int scl_idle = -1;
-            int found_addr = -1;
-            ScanDefaultBusDiag(sda_idle, scl_idle, found_addr);
-            if (found_addr >= 0) {
-                std::printf(
-                    "#STATUS,SEARCHING (GP4/GP5: %s sda=%d scl=%d "
-                    "scan=0x%02X)\n",
-                    default_err, sda_idle, scl_idle, found_addr);
-            } else {
-                std::printf(
-                    "#STATUS,SEARCHING (GP4/GP5: %s sda=%d scl=%d scan=none)\n",
-                    default_err, sda_idle, scl_idle);
-            }
+        if (i == 0U) {
+            default_err = tracker.Sensor().LastInitStatusStr();
         }
-        sleep_ms(350U);
+        tracker.Sensor().Deinit();
+    }
+    return false;
+}
+
+void EmitSearchingDiag(const char* default_err) {
+    if (!stdio_usb_connected()) {
+        return;
+    }
+    int sda_idle = -1;
+    int scl_idle = -1;
+    int found_addr = -1;
+    ScanDefaultBusDiag(sda_idle, scl_idle, found_addr);
+    if (found_addr >= 0) {
+        std::printf(
+            "#STATUS,SEARCHING (GP4/GP5: %s sda=%d scl=%d scan=0x%02X)\n",
+            default_err, sda_idle, scl_idle, found_addr);
+    } else {
+        std::printf(
+            "#STATUS,SEARCHING (GP4/GP5: %s sda=%d scl=%d scan=none)\n",
+            default_err, sda_idle, scl_idle);
+    }
+    std::fflush(stdout);
+}
+
+const char* LoraInitStatusToString(bhl::LoRa::InitStatus status) {
+    switch (status) {
+        case bhl::LoRa::InitStatus::kOk:
+            return "OK";
+        case bhl::LoRa::InitStatus::kInvalidConfig:
+            return "INVALID_CONFIG";
+        case bhl::LoRa::InitStatus::kHalInitFailed:
+            return "HAL_INIT_FAILED";
+        case bhl::LoRa::InitStatus::kVersionReadFailed:
+            return "VERSION_READ_FAILED";
+        case bhl::LoRa::InitStatus::kVersionMismatch:
+            return "VERSION_MISMATCH";
+        case bhl::LoRa::InitStatus::kModeSetFailed:
+            return "MODE_SET_FAILED";
+        case bhl::LoRa::InitStatus::kConfigWriteFailed:
+            return "CONFIG_WRITE_FAILED";
+        case bhl::LoRa::InitStatus::kVerifyFailed:
+            return "VERIFY_FAILED";
+        default:
+            return "UNKNOWN";
     }
 }
+
+class LoraLink {
+  public:
+    static constexpr int16_t kDefaultDeviceId = 101;
+    static constexpr uint32_t kAutoTxPeriodMs = 3000U;
+    static constexpr uint32_t kInitRetryMs = 2000U;
+    static constexpr uint32_t kTxTimeoutMs = 2000U;
+
+    bool InitOrRetry(absolute_time_t now, bhl::Display& tft, bool tft_ok,
+                     bool force = false) {
+        if (ready_) {
+            return true;
+        }
+        if (!force &&
+            absolute_time_diff_us(last_init_attempt_, now) <
+                static_cast<int64_t>(kInitRetryMs) * 1000) {
+            return false;
+        }
+        last_init_attempt_ = now;
+
+        const bhl::LoRaConfig kRfCfg = bhl::LoRaConfig::Default();
+        if (!lora_.Init(kRfCfg)) {
+            if (stdio_usb_connected()) {
+                std::printf(
+                    "[LORA INIT ERR] status=%s chip_ver=0x%02X "
+                    "(expected 0x12). Check SPI0 GP16..GP21.\n",
+                    LoraInitStatusToString(lora_.LastInitStatus()),
+                    lora_.ChipVersion());
+                std::fflush(stdout);
+            }
+            if (tft_ok) {
+                std::array<char, 32> msg{};
+                std::snprintf(msg.data(), msg.size(), "LORA:ERR 0x%02X",
+                              lora_.ChipVersion());
+                g_hud.SetLoraStatus(tft, msg.data(), bhl::color::kRed);
+            }
+            return false;
+        }
+
+        (void)lora_.EnableDio0Irq();
+        (void)lora_.StartReceive(true);
+        ready_ = true;
+        tx_in_flight_ = false;
+        prev_crc_errors_ = lora_.CrcErrorCount();
+        last_auto_tx_ = now;
+
+        if (tft_ok) {
+            UpdateIdleHud(tft);
+        }
+        if (stdio_usb_connected()) {
+            PrintBanner();
+        }
+        return true;
+    }
+
+    bool SendSos(bhl::SignalType type, absolute_time_t now, bhl::Display& tft,
+                 bool tft_ok) {
+        if (!ready_ || tx_in_flight_) {
+            if (stdio_usb_connected()) {
+                std::printf("[LORA TX SKIP] %s\n",
+                            ready_ ? "tx_busy" : "not_initialized");
+                std::fflush(stdout);
+            }
+            return false;
+        }
+        const bhl::SosPacket kPkt{type, kDefaultDeviceId};
+        if (!lora_.StartSendSosAsync(kPkt)) {
+            if (stdio_usb_connected()) {
+                std::printf("[LORA TX ERR] failed starting %s\n",
+                            bhl::SignalTypeToString(type));
+                std::fflush(stdout);
+            }
+            (void)lora_.StartReceive(true);
+            return false;
+        }
+
+        tx_in_flight_ = true;
+        pending_tx_pkt_ = kPkt;
+        tx_started_at_ = now;
+        last_auto_tx_ = now;
+        if (tft_ok) {
+            std::array<char, 32> msg{};
+            std::snprintf(msg.data(), msg.size(), "TX:%s",
+                          bhl::SignalTypeToString(type));
+            g_hud.SetLoraStatus(tft, msg.data(), bhl::color::kYellow);
+        }
+        return true;
+    }
+
+    void ToggleAutoTx(absolute_time_t now) {
+        auto_tx_ = !auto_tx_;
+        last_auto_tx_ = now;
+        if (stdio_usb_connected()) {
+            std::printf("[LORA CFG] auto_tx=%s\n", auto_tx_ ? "ON" : "OFF");
+            std::fflush(stdout);
+        }
+    }
+
+    void Poll(absolute_time_t now, bhl::Display& tft, bool tft_ok,
+              bool cyw43_ok) {
+        if (!ready_) {
+            (void)InitOrRetry(now, tft, tft_ok, false);
+            return;
+        }
+
+        if (tx_in_flight_) {
+            bool done = false;
+            const bool kPollOk = lora_.PollTxDone(&done);
+            if (kPollOk && done) {
+                tx_in_flight_ = false;
+                (void)lora_.StartReceive(true);
+                const auto kBytes = pending_tx_pkt_.Encode();
+                if (stdio_usb_connected()) {
+                    std::printf(
+                        "[LORA TX #%lu] %s id=%d bytes=[%02X %02X %02X]\n",
+                        static_cast<unsigned long>(lora_.TxCount()),
+                        bhl::SignalTypeToString(pending_tx_pkt_.signal_type),
+                        static_cast<int>(pending_tx_pkt_.device_id), kBytes[0],
+                        kBytes[1], kBytes[2]);
+                    std::fflush(stdout);
+                }
+                if (tft_ok) {
+                    UpdateIdleHud(tft);
+                }
+                return;
+            }
+            if (!kPollOk ||
+                absolute_time_diff_us(tx_started_at_, now) >=
+                    static_cast<int64_t>(kTxTimeoutMs) * 1000) {
+                tx_in_flight_ = false;
+                (void)lora_.Standby();
+                (void)lora_.StartReceive(true);
+                if (stdio_usb_connected()) {
+                    std::printf("[LORA TX TIMEOUT] %s\n",
+                                bhl::SignalTypeToString(
+                                    pending_tx_pkt_.signal_type));
+                    std::fflush(stdout);
+                }
+                if (tft_ok) {
+                    g_hud.SetLoraStatus(tft, "LORA:TX_TO", bhl::color::kRed);
+                }
+            }
+            return;
+        }
+
+        if (lora_.HasPendingDio0Irq() || lora_.IsRxReady()) {
+            std::array<uint8_t, bhl::LoRa::kMaxPayloadBytes> rx_buf{};
+            size_t rx_len = 0U;
+            bhl::RxMetadata meta{};
+            if (lora_.ReadPacket(rx_buf.data(), rx_buf.size(), rx_len, &meta)) {
+                SetBoardLed(cyw43_ok, true);
+                HandleRxPacket(rx_buf.data(), rx_len, meta, tft, tft_ok);
+                SetBoardLed(cyw43_ok, false);
+            } else if (lora_.CrcErrorCount() != prev_crc_errors_) {
+                prev_crc_errors_ = lora_.CrcErrorCount();
+                if (stdio_usb_connected()) {
+                    std::printf("[LORA RX CRC_ERR] count=%lu\n",
+                                static_cast<unsigned long>(prev_crc_errors_));
+                    std::fflush(stdout);
+                }
+                if (tft_ok) {
+                    std::array<char, 32> msg{};
+                    std::snprintf(msg.data(), msg.size(), "LORA:CRC_ERR %lu",
+                                  static_cast<unsigned long>(prev_crc_errors_));
+                    g_hud.SetLoraStatus(tft, msg.data(), bhl::color::kRed);
+                }
+            }
+        }
+
+        if (auto_tx_ &&
+            absolute_time_diff_us(last_auto_tx_, now) >=
+                static_cast<int64_t>(kAutoTxPeriodMs) * 1000) {
+            static constexpr std::array<bhl::SignalType, 3> kCycleTypes = {
+                bhl::SignalType::kSosManual,
+                bhl::SignalType::kSosKinetic,
+                bhl::SignalType::kSosGas,
+            };
+            (void)SendSos(kCycleTypes[auto_tx_idx_], now, tft, tft_ok);
+            auto_tx_idx_ =
+                static_cast<uint8_t>((auto_tx_idx_ + 1U) % kCycleTypes.size());
+        }
+    }
+
+    void PrintBanner() {
+        if (!stdio_usb_connected()) {
+            return;
+        }
+        const bhl::LoRaConfig& kCfg = lora_.Config();
+        std::printf("\n====================================================\n");
+        std::printf(" BHL Unified Firmware (IMU + TFT + LoRa SX127x)\n");
+        std::printf("====================================================\n");
+        if (ready_) {
+            std::printf(
+                " LoRa : READY (ver=0x%02X) | %lu Hz | SF%u | BW=125kHz | "
+                "CR=4/%u | Sync=0x%02X | IRQ=%s\n",
+                lora_.ChipVersion(), static_cast<unsigned long>(kCfg.frequency_hz),
+                static_cast<unsigned>(kCfg.spreading_factor),
+                static_cast<unsigned>(kCfg.coding_rate) + 4U, kCfg.sync_word,
+                lora_.IsDio0IrqEnabled() ? "ON" : "OFF");
+        } else {
+            std::printf(" LoRa : NOT READY (%s, ver=0x%02X)\n",
+                        LoraInitStatusToString(lora_.LastInitStatus()),
+                        lora_.ChipVersion());
+        }
+        std::printf(" Pins : MISO=GP16 NSS=GP17 SCK=GP18 MOSI=GP19 "
+                    "RST=GP20 DIO0=GP21\n");
+        std::printf(" LoRa Keys: [m]=SOS_MANUAL [k]=SOS_KINETIC [g]=SOS_GAS\n");
+        std::printf("            [a]=auto-TX (%s) [l]=stats+RSSI\n",
+                    auto_tx_ ? "ON" : "OFF");
+        std::printf(" IMU Keys : [z]=zero [p]=pos_reset [c/r]=cal [0..3]=rot "
+                    "[t]=toggle CSV [h]=help\n");
+        std::printf("====================================================\n");
+        std::fflush(stdout);
+    }
+
+    void PrintStats() {
+        if (!stdio_usb_connected()) {
+            return;
+        }
+        if (!ready_) {
+            std::printf("[LORA STATS] not initialized (%s, ver=0x%02X)\n",
+                        LoraInitStatusToString(lora_.LastInitStatus()),
+                        lora_.ChipVersion());
+            std::fflush(stdout);
+            return;
+        }
+        int16_t rssi = 0;
+        const bool kRssiOk = lora_.ReadCurrentRssiDbm(rssi);
+        std::printf(
+            "[LORA STATS] tx=%lu rx=%lu crc_err=%lu tx_to=%lu bad_sos=%lu",
+            static_cast<unsigned long>(lora_.TxCount()),
+            static_cast<unsigned long>(lora_.RxCount()),
+            static_cast<unsigned long>(lora_.CrcErrorCount()),
+            static_cast<unsigned long>(lora_.TxTimeoutCount()),
+            static_cast<unsigned long>(lora_.InvalidPacketCount()));
+        if (kRssiOk) {
+            std::printf(" | noise_rssi=%d dBm\n", static_cast<int>(rssi));
+        } else {
+            std::printf(" | noise_rssi=ERR\n");
+        }
+        std::fflush(stdout);
+    }
+
+  private:
+    void UpdateIdleHud(bhl::Display& tft) const {
+        std::array<char, 32> msg{};
+        std::snprintf(msg.data(), msg.size(), "LORA:RX T%lu R%lu",
+                      static_cast<unsigned long>(lora_.TxCount()),
+                      static_cast<unsigned long>(lora_.RxCount()));
+        g_hud.SetLoraStatus(tft, msg.data(), bhl::color::kGreen);
+    }
+
+    void HandleRxPacket(const uint8_t* buf, size_t len,
+                        const bhl::RxMetadata& meta, bhl::Display& tft,
+                        bool tft_ok) {
+        bhl::SosPacket sos{};
+        const bool kIsSos = bhl::SosPacket::Decode(buf, len, sos, true);
+        if (stdio_usb_connected()) {
+            if (kIsSos) {
+                std::printf(
+                    "[LORA RX #%lu] SOS type=%s id=%d | RSSI=%d dBm "
+                    "SNR=%.2f dB | bytes=[%02X %02X %02X]\n",
+                    static_cast<unsigned long>(lora_.RxCount()),
+                    bhl::SignalTypeToString(sos.signal_type),
+                    static_cast<int>(sos.device_id),
+                    static_cast<int>(meta.rssi_dbm),
+                    static_cast<double>(meta.snr_db), buf[0], buf[1], buf[2]);
+            } else {
+                std::printf(
+                    "[LORA RX #%lu] RAW len=%u | RSSI=%d dBm SNR=%.2f dB | "
+                    "ascii=\"",
+                    static_cast<unsigned long>(lora_.RxCount()),
+                    static_cast<unsigned>(len), static_cast<int>(meta.rssi_dbm),
+                    static_cast<double>(meta.snr_db));
+                for (size_t i = 0; i < len; ++i) {
+                    const unsigned char kCh = static_cast<unsigned char>(buf[i]);
+                    std::putchar(std::isprint(kCh) ? static_cast<int>(kCh)
+                                                   : '.');
+                }
+                std::printf("\" hex=[");
+                for (size_t i = 0; i < len; ++i) {
+                    std::printf("%s%02X", (i == 0U) ? "" : " ", buf[i]);
+                }
+                std::printf("]\n");
+            }
+            std::fflush(stdout);
+        }
+
+        if (tft_ok) {
+            std::array<char, 32> msg{};
+            if (kIsSos) {
+                std::snprintf(msg.data(), msg.size(), "RX:%s #%d %ddBm",
+                              bhl::SignalTypeToString(sos.signal_type),
+                              static_cast<int>(sos.device_id),
+                              static_cast<int>(meta.rssi_dbm));
+                g_hud.SetLoraStatus(tft, msg.data(), bhl::color::kRed);
+            } else {
+                std::snprintf(msg.data(), msg.size(), "RX:RAW %uB %ddBm",
+                              static_cast<unsigned>(len),
+                              static_cast<int>(meta.rssi_dbm));
+                g_hud.SetLoraStatus(tft, msg.data(), bhl::color::kCyan);
+            }
+        }
+    }
+
+    bhl::LoRa lora_{};
+    bool ready_ = false;
+    bool tx_in_flight_ = false;
+    bool auto_tx_ = false;
+    uint8_t auto_tx_idx_ = 0U;
+    uint32_t prev_crc_errors_ = 0U;
+    bhl::SosPacket pending_tx_pkt_{};
+    absolute_time_t last_init_attempt_{};
+    absolute_time_t tx_started_at_{};
+    absolute_time_t last_auto_tx_{};
+};
 
 void RunCalibration(bhl::Mpu6050GyroOrientation& tracker,
                     const I2cCandidate& active_bus, bool cyw43_ok,
@@ -1351,6 +1738,10 @@ int main() {
         g_hud.Init(tft, env);
     }
 
+    LoraLink lora_link;
+    const absolute_time_t kBootTime = get_absolute_time();
+    (void)lora_link.InitOrRetry(kBootTime, tft, kTftOk, true);
+
     bhl::PicoI2cConfig i2c_cfg = bhl::PicoI2cConfig::Default();
     i2c_cfg.baudrate_hz = 400'000U;
     bhl::Mpu6050GyroOrientation tracker(i2c_cfg);
@@ -1366,15 +1757,28 @@ int main() {
     tracker.SetTiltDriveConfig(drive_cfg);
 
     I2cCandidate active_bus = kI2cCandidates[0];
-    WaitForSensor(tracker, active_bus, kCyw43Ok, tft, kTftOk);
-    RunCalibration(tracker, active_bus, kCyw43Ok, tft, kTftOk);
+    const char* probe_err = "unknown";
+    bool imu_ready = TryProbeAndInitSensor(tracker, active_bus, probe_err);
+    if (imu_ready) {
+        RunCalibration(tracker, active_bus, kCyw43Ok, tft, kTftOk);
+    } else {
+        if (kTftOk) {
+            g_hud.SetStatus(tft, "WAIT", bhl::color::kRed);
+        }
+        EmitSearchingDiag(probe_err);
+    }
 
     absolute_time_t last_imu_time = get_absolute_time();
+    absolute_time_t last_imu_probe_time = last_imu_time;
+    absolute_time_t last_imu_diag_time = last_imu_time;
     absolute_time_t last_render_time = last_imu_time;
     absolute_time_t last_serial_time = last_imu_time;
     absolute_time_t last_led_time = last_imu_time;
 
     auto step_imu = [&]() -> bool {
+        if (!imu_ready) {
+            return true;
+        }
         const absolute_time_t kNow = get_absolute_time();
         const int64_t kPeriodUs =
             (active_bus.baudrate_hz <= 100'000U) ? 4000 : 2000;
@@ -1394,22 +1798,30 @@ int main() {
     }
 
     bool led_on = true;
+    bool imu_csv_enabled = true;
 
     while (true) {
+        const absolute_time_t kNow = get_absolute_time();
+        lora_link.Poll(kNow, tft, kTftOk, kCyw43Ok);
+
         const int kCmd = getchar_timeout_us(0);
         if (kCmd == 'z' || kCmd == 'Z') {
-            tracker.ZeroOrientation();
-            EmitStatus("ZEROED");
-        } else if (kCmd == 'p' || kCmd == 'P') {
-            tracker.ResetPosition();
-            if (kTftOk) {
-                g_hud.ClearTrail();
-                g_hud.Render(tft, env, tracker.PositionM(),
-                             tracker.CurrentTiltZone(),
-                             tracker.GetTiltDriveConfig().room_half_extent_m,
-                             0.01F, [&]() { (void)step_imu(); });
+            if (imu_ready) {
+                tracker.ZeroOrientation();
+                EmitStatus("ZEROED");
             }
-            EmitStatus("POS_RESET");
+        } else if (kCmd == 'p' || kCmd == 'P') {
+            if (imu_ready) {
+                tracker.ResetPosition();
+                if (kTftOk) {
+                    g_hud.ClearTrail();
+                    g_hud.Render(tft, env, tracker.PositionM(),
+                                 tracker.CurrentTiltZone(),
+                                 tracker.GetTiltDriveConfig().room_half_extent_m,
+                                 0.01F, [&]() { (void)step_imu(); });
+                }
+                EmitStatus("POS_RESET");
+            }
         } else if (kCmd == '0') {
             tracker.SetMountRotation(bhl::MountRotation::kDeg0);
             EmitStatus("MOUNT_0");
@@ -1423,22 +1835,68 @@ int main() {
             tracker.SetMountRotation(bhl::MountRotation::kDeg270);
             EmitStatus("MOUNT_270");
         } else if (kCmd == 'c' || kCmd == 'C' || kCmd == 'r' || kCmd == 'R') {
-            RunCalibration(tracker, active_bus, kCyw43Ok, tft, kTftOk);
-            last_imu_time = get_absolute_time();
-            last_render_time = last_imu_time;
+            if (!imu_ready) {
+                imu_ready =
+                    TryProbeAndInitSensor(tracker, active_bus, probe_err);
+            }
+            if (imu_ready) {
+                RunCalibration(tracker, active_bus, kCyw43Ok, tft, kTftOk);
+                last_imu_time = get_absolute_time();
+                last_render_time = last_imu_time;
+            } else {
+                EmitSearchingDiag(probe_err);
+            }
+        } else if (kCmd == 'm' || kCmd == 'M') {
+            (void)lora_link.SendSos(bhl::SignalType::kSosManual, kNow, tft,
+                                    kTftOk);
+        } else if (kCmd == 'k' || kCmd == 'K') {
+            (void)lora_link.SendSos(bhl::SignalType::kSosKinetic, kNow, tft,
+                                    kTftOk);
+        } else if (kCmd == 'g' || kCmd == 'G') {
+            (void)lora_link.SendSos(bhl::SignalType::kSosGas, kNow, tft,
+                                    kTftOk);
+        } else if (kCmd == 'a' || kCmd == 'A') {
+            lora_link.ToggleAutoTx(kNow);
+        } else if (kCmd == 'l' || kCmd == 'L') {
+            lora_link.PrintStats();
+        } else if (kCmd == 't' || kCmd == 'T') {
+            imu_csv_enabled = !imu_csv_enabled;
+            if (stdio_usb_connected()) {
+                std::printf("[LORA CFG] imu_csv=%s\n",
+                            imu_csv_enabled ? "ON" : "OFF");
+                std::fflush(stdout);
+            }
+        } else if (kCmd == 'h' || kCmd == 'H' || kCmd == '?') {
+            lora_link.PrintBanner();
         }
 
-        if (!step_imu() && tracker.ConsecutiveFailures() >= 10U) {
+        if (!imu_ready) {
+            if (absolute_time_diff_us(last_imu_probe_time, kNow) >= 500'000) {
+                last_imu_probe_time = kNow;
+                if (TryProbeAndInitSensor(tracker, active_bus, probe_err)) {
+                    imu_ready = true;
+                    RunCalibration(tracker, active_bus, kCyw43Ok, tft, kTftOk);
+                    last_imu_time = get_absolute_time();
+                    last_render_time = last_imu_time;
+                } else if (absolute_time_diff_us(last_imu_diag_time, kNow) >=
+                           2'000'000) {
+                    last_imu_diag_time = kNow;
+                    EmitSearchingDiag(probe_err);
+                }
+            }
+        } else if (!step_imu() && tracker.ConsecutiveFailures() >= 10U) {
             EmitStatus("RECOVERING");
             if (kTftOk) {
                 g_hud.SetStatus(tft, "REC", bhl::color::kYellow);
             }
             tracker.Sensor().Deinit();
             if (!tracker.Sensor().Init(tracker.Sensor().Config())) {
-                WaitForSensor(tracker, active_bus, kCyw43Ok, tft, kTftOk);
-                RunCalibration(tracker, active_bus, kCyw43Ok, tft, kTftOk);
-                last_imu_time = get_absolute_time();
-                last_render_time = last_imu_time;
+                imu_ready = false;
+                if (kTftOk) {
+                    g_hud.SetStatus(tft, "WAIT", bhl::color::kRed);
+                }
+                last_imu_probe_time = get_absolute_time();
+                last_imu_diag_time = last_imu_probe_time;
             } else {
                 last_imu_time = get_absolute_time();
                 if (kTftOk) {
@@ -1448,9 +1906,9 @@ int main() {
             }
         }
 
-        const absolute_time_t kNow = get_absolute_time();
+        const int64_t kRenderPeriodUs = imu_ready ? 16'667 : 100'000;
         if (kTftOk &&
-            absolute_time_diff_us(last_render_time, kNow) >= 16'667) {
+            absolute_time_diff_us(last_render_time, kNow) >= kRenderPeriodUs) {
             const float kRenderDtS = std::clamp(
                 static_cast<float>(absolute_time_diff_us(last_render_time, kNow)) *
                     1e-6F,
@@ -1462,13 +1920,15 @@ int main() {
                          kRenderDtS, [&]() { (void)step_imu(); });
         }
 
-        if (absolute_time_diff_us(last_led_time, kNow) >= 500'000) {
+        const int64_t kLedPeriodUs = imu_ready ? 500'000 : 350'000;
+        if (absolute_time_diff_us(last_led_time, kNow) >= kLedPeriodUs) {
             last_led_time = kNow;
             led_on = !led_on;
             SetBoardLed(kCyw43Ok, led_on);
         }
 
-        if (absolute_time_diff_us(last_serial_time, kNow) >= 16'667 &&
+        if (imu_ready && imu_csv_enabled &&
+            absolute_time_diff_us(last_serial_time, kNow) >= 16'667 &&
             stdio_usb_connected()) {
             last_serial_time = kNow;
             const bhl::Quatf kQ = tracker.OrientationQuat();

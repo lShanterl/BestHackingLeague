@@ -63,6 +63,7 @@ target_include_directories(bhl PRIVATE
 target_link_libraries(bhl 
         hardware_spi
         hardware_i2c
+        hardware_gpio
         hardware_dma
         hardware_pio
         hardware_interp
@@ -73,28 +74,4 @@ target_link_libraries(bhl
         )
 
 pico_add_extra_outputs(bhl)
-
-add_executable(lora_test
-        src/source/lora_test.cpp
-)
-
-pico_set_program_name(lora_test "lora_test")
-pico_set_program_version(lora_test "0.1")
-
-pico_enable_stdio_uart(lora_test 1)
-pico_enable_stdio_usb(lora_test 1)
-
-target_link_libraries(lora_test
-        pico_stdlib
-        hardware_spi
-        hardware_gpio
-        pico_cyw43_arch_none
-)
-
-target_include_directories(lora_test PRIVATE
-        ${CMAKE_CURRENT_LIST_DIR}
-        ${CMAKE_CURRENT_LIST_DIR}/src/include
-)
-
-pico_add_extra_outputs(lora_test)
 

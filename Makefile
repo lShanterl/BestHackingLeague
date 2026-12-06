@@ -1,4 +1,4 @@
-.PHONY: all upload upload-lora-test format format-check tidy check install-hooks test
+.PHONY: all upload monitor-lora format format-check tidy check install-hooks test
 
 TARGET := bhl
 UF2 := build/$(TARGET).uf2
@@ -31,8 +31,8 @@ upload: all
 		exit 1; \
 	fi
 
-upload-lora-test: all
-	$(MAKE) upload UF2=build/lora_test.uf2
+monitor-lora:
+	python3 tools/lora_monitor.py
 
 format:
 ifneq ($(strip $(ALL_FILES)),)
