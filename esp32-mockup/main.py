@@ -15,21 +15,22 @@ import config
 from lib.lcd_i2c import I2cLcd
 from lib.sx127x import SX127x
 
-# C enum on the remote side (uint8_t)
-SOS_MANUAL = 0
-SOS_GAS = 1
+# C++ enum bhl::SignalType on Pico W (uint8_t)
+SOS_UNKNOWN = 0
+SOS_MANUAL = 1
 SOS_KINETIC = 2
+SOS_GAS = 3
 
 SOS_NAMES = {
     SOS_MANUAL: "Manual",
-    SOS_GAS: "Gas",
     SOS_KINETIC: "Kinetic",
+    SOS_GAS: "Gas",
 }
 
 _SOS_BY_NAME = {
     "manual": SOS_MANUAL,
-    "gas": SOS_GAS,
     "kinetic": SOS_KINETIC,
+    "gas": SOS_GAS,
 }
 
 lcd = None
@@ -50,20 +51,23 @@ def _resolve_sos_type(sos_type):
 
 
 def build_frame(device_id, sos_type):
-    """Build an unpadded 3-byte SOS LoRa frame:
-    [0:2] device_id (uint16)
-    [2]   sos_type  (uint8: 0=Manual, 1=Gas, 2=Kinetic)
+    """Build an unpadded 3-byte SOS LoRa frame matching Pico W bhl::SosPacket:
+    [0]   signal_type (uint8: 1=Manual, 2=Kinetic, 3=Gas)
+    [1:3] device_id   (int16 big-endian)
     """
-    fmt = config.FRAME_BYTE_ORDER + "HB"
-    return struct.pack(fmt, device_id & 0xFFFF, _resolve_sos_type(sos_type))
+    fmt = config.FRAME_BYTE_ORDER + "BH"
+    return struct.pack(fmt, _resolve_sos_type(sos_type), int(device_id) & 0xFFFF)
 
 
 def parse_frame(data):
     """Parse a 3-byte SOS LoRa frame into (device_id, sos_type)."""
-    if len(data) < 3:
+    if len(data) != 3:
         return None
-    fmt = config.FRAME_BYTE_ORDER + "HB"
-    return struct.unpack(fmt, data[:3])
+    fmt = config.FRAME_BYTE_ORDER + "Bh"
+    sos_type, device_id = struct.unpack(fmt, data)
+    if sos_type not in SOS_NAMES:
+        return None
+    return device_id, sos_type
 
 
 def init_lcd():
@@ -155,20 +159,22 @@ def _ensure_radio():
 def send_sos(sos_type, device_id=None):
     """Transmit a 3-byte SOS frame.
 
-    sos_type: SOS_MANUAL (0), SOS_GAS (1), SOS_KINETIC (2), or "manual"/"gas"/"kinetic".
+    sos_type: SOS_MANUAL (1), SOS_KINETIC (2), SOS_GAS (3), or "manual"/"kinetic"/"gas".
     device_id: 16-bit integer (defaults to config.DEVICE_ID).
     """
     _ensure_radio()
-    dev_id = config.DEVICE_ID if device_id is None else (int(device_id) & 0xFFFF)
+    raw_id = config.DEVICE_ID if device_id is None else int(device_id)
+    u16_id = raw_id & 0xFFFF
+    dev_id = u16_id - 65536 if u16_id >= 0x8000 else u16_id
     code = _resolve_sos_type(sos_type)
     frame = build_frame(dev_id, code)
     name = sos_name(code)
 
     lora.send(frame)
     print("TX [3B] ID=0x{:04X} ({}) SOS={}({}) hex={}".format(
-        dev_id, dev_id, name, code, frame.hex()
+        u16_id, dev_id, name, code, frame.hex()
     ))
-    lcd_print("TX ID:{:04X}".format(dev_id), "SOS: {}".format(name))
+    lcd_print("TX ID:{:04X}".format(u16_id), "SOS: {}".format(name))
     return frame
 
 
@@ -177,11 +183,12 @@ def _handle_packet(packet):
     parsed = parse_frame(payload)
     if parsed is not None:
         dev_id, code = parsed
+        u16_id = dev_id & 0xFFFF
         name = sos_name(code)
         print("RX [{}B] ID=0x{:04X} ({}) SOS={}({}) RSSI={}dBm SNR={:.1f}dB hex={}".format(
-            len(payload), dev_id, dev_id, name, code, rssi, snr, payload.hex()
+            len(payload), u16_id, dev_id, name, code, rssi, snr, payload.hex()
         ))
-        lcd_print("RX {:04X} {}dB".format(dev_id, rssi), "SOS: {}".format(name))
+        lcd_print("RX {:04X} {}dB".format(u16_id, rssi), "SOS: {}".format(name))
         return dev_id, code, name, rssi, snr
     print("RX [{}B] invalid/short RSSI={}dBm hex={}".format(
         len(payload), rssi, payload.hex()

@@ -20,12 +20,12 @@ SPI_BAUDRATE = 2_000_000
 
 LORA_CS_PIN = 5
 LORA_RST_PIN = 32
-LORA_VCC_PIN = 15   # Set to None if LoRa VCC is wired directly to 3.3V
+LORA_VCC_PIN = None  # Set to None when LoRa VCC is wired directly to 3.3V
 LORA_DIO0_PIN = 26  # Optional (polling works without it, IRQ uses it)
 
 # --- LoRa Radio Parameters ---
-# 868_000_000 (EU868), 915_000_000 (US915), 433_000_000 (AS433)
-LORA_FREQ_HZ = 868_000_000
+# 433_000_000 (SX1278 433 MHz), 868_000_000 (EU868), 915_000_000 (US915)
+LORA_FREQ_HZ = 433_000_000
 LORA_TX_POWER = 14        # dBm (2..17)
 LORA_SF = 7               # Spreading factor (7..12)
 LORA_BW = 125_000         # Bandwidth in Hz (125_000, 250_000, 500_000)
@@ -33,5 +33,5 @@ LORA_CR = 5               # Coding rate denominator (5..8 -> 4/5..4/8)
 LORA_SYNC_WORD = 0x12     # 0x12 = private network, 0x34 = LoRaWAN
 
 # --- Application ---
-FRAME_BYTE_ORDER = "<"    # "<" little-endian (C struct on MCU), ">" big-endian (network)
+FRAME_BYTE_ORDER = ">"    # ">" big-endian (matches Pico W SosPacket wire format)
 DEVICE_ID = 0x0001        # Default 16-bit device ID (0..65535)
