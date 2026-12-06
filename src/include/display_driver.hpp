@@ -532,11 +532,10 @@ struct HasAsyncSpi : std::false_type {};
 
 template <typename Hal>
 struct HasAsyncSpi<
-    Hal,
-    std::void_t<decltype(std::declval<Hal&>().WritePixels16Async(
-                    static_cast<const uint16_t*>(nullptr), uint32_t{0U})),
-                decltype(std::declval<Hal&>().WaitAsync())>> : std::true_type {
-};
+    Hal, std::void_t<decltype(std::declval<Hal&>().WritePixels16Async(
+                         static_cast<const uint16_t*>(nullptr), uint32_t{0U})),
+                     decltype(std::declval<Hal&>().WaitAsync())>>
+    : std::true_type {};
 
 }  // namespace detail
 
@@ -894,8 +893,8 @@ class Dng16724 {
                 BeginData();
                 const uint32_t kOffset =
                     static_cast<uint32_t>(kY0 - y) * static_cast<uint32_t>(w);
-                const uint32_t kPixels = static_cast<uint32_t>(kY1 - kY0) *
-                                         static_cast<uint32_t>(w);
+                const uint32_t kPixels =
+                    static_cast<uint32_t>(kY1 - kY0) * static_cast<uint32_t>(w);
                 hal_.WritePixels16Async(rgb565 + kOffset, kPixels);
                 async_transfer_ = true;
             } else {
