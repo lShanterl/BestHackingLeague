@@ -70,6 +70,7 @@ target_link_libraries(bhl
         hardware_timer
         hardware_watchdog
         hardware_clocks
+        pico_unique_id
         pico_cyw43_arch_none
         )
 

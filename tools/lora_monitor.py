@@ -78,8 +78,8 @@ def main():
             print(f"\r\n[MONITOR] Connected to {port} (115200 8N1). Press 'h' for help, 'q' to quit.\r\n")
             try:
                 configure_serial(ser_fd)
-                # Ask Pico to print the banner on attach.
-                os.write(ser_fd, b"h")
+                # Enter clean LoRa RX mode on attach (USB connect auto-prints banner).
+                os.write(ser_fd, b"r")
 
                 while True:
                     watch_fds = [ser_fd] + ([stdin_fd] if stdin_is_tty else [])

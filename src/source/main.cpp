@@ -12,6 +12,7 @@
 #include "pico/cyw43_arch.h"
 #include "pico/stdio_usb.h"
 #include "pico/stdlib.h"
+#include "pico/unique_id.h"
 
 namespace {
 
@@ -1377,9 +1378,19 @@ const char* LoraInitStatusToString(bhl::LoRa::InitStatus status) {
     }
 }
 
+int16_t ComputeBoardDeviceId() {
+    pico_unique_board_id_t uid{};
+    pico_get_unique_board_id(&uid);
+    uint32_t hash = 2166136261UL;
+    for (const uint8_t kByte : uid.id) {
+        hash ^= kByte;
+        hash *= 16777619UL;
+    }
+    return static_cast<int16_t>(1000U + (hash % 9000U));
+}
+
 class LoraLink {
   public:
-    static constexpr int16_t kDefaultDeviceId = 101;
     static constexpr uint32_t kAutoTxPeriodMs = 3000U;
     static constexpr uint32_t kInitRetryMs = 2000U;
     static constexpr uint32_t kTxTimeoutMs = 2000U;
@@ -1395,6 +1406,7 @@ class LoraLink {
             return false;
         }
         last_init_attempt_ = now;
+        device_id_ = ComputeBoardDeviceId();
 
         const bhl::LoRaConfig kRfCfg = bhl::LoRaConfig::Default();
         if (!lora_.Init(kRfCfg)) {
@@ -1431,17 +1443,73 @@ class LoraLink {
         return true;
     }
 
+    bool StartRxMode(absolute_time_t now, bhl::Display& tft, bool tft_ok) {
+        if (!ready_ && !InitOrRetry(now, tft, tft_ok, true)) {
+            return false;
+        }
+        auto_tx_ = false;
+        if (tx_in_flight_) {
+            if (stdio_usb_connected()) {
+                std::printf("[LORA RX] Active TX finishing, will enter RX...\n");
+                std::fflush(stdout);
+            }
+            return true;
+        }
+        if (!lora_.StartReceive(true)) {
+            if (stdio_usb_connected()) {
+                std::printf("[LORA RX ERR] failed starting continuous RX\n");
+                std::fflush(stdout);
+            }
+            if (tft_ok) {
+                g_hud.SetLoraStatus(tft, "LORA:RX_ERR", bhl::color::kRed);
+            }
+            return false;
+        }
+        if (tft_ok) {
+            UpdateIdleHud(tft);
+        }
+        if (stdio_usb_connected()) {
+            int16_t rssi = 0;
+            const bool kRssiOk = lora_.ReadCurrentRssiDbm(rssi);
+            std::printf(
+                "[LORA RX] Listening on %lu Hz (node_id=%d, tx=%lu, rx=%lu, "
+                "crc_err=%lu, rssi=",
+                static_cast<unsigned long>(lora_.Config().frequency_hz),
+                static_cast<int>(device_id_),
+                static_cast<unsigned long>(lora_.TxCount()),
+                static_cast<unsigned long>(lora_.RxCount()),
+                static_cast<unsigned long>(lora_.CrcErrorCount()));
+            if (kRssiOk) {
+                std::printf("%d dBm) - waiting for packets...\n",
+                            static_cast<int>(rssi));
+            } else {
+                std::printf("ERR) - waiting for packets...\n");
+            }
+            std::fflush(stdout);
+        }
+        return true;
+    }
+
+    bool SendTestPacket(absolute_time_t now, bhl::Display& tft, bool tft_ok) {
+        if (!ready_ && !InitOrRetry(now, tft, tft_ok, true)) {
+            return false;
+        }
+        return SendSos(bhl::SignalType::kSosManual, now, tft, tft_ok);
+    }
+
     bool SendSos(bhl::SignalType type, absolute_time_t now, bhl::Display& tft,
                  bool tft_ok) {
-        if (!ready_ || tx_in_flight_) {
+        if (!ready_ && !InitOrRetry(now, tft, tft_ok, true)) {
+            return false;
+        }
+        if (tx_in_flight_) {
             if (stdio_usb_connected()) {
-                std::printf("[LORA TX SKIP] %s\n",
-                            ready_ ? "tx_busy" : "not_initialized");
+                std::printf("[LORA TX SKIP] tx_busy\n");
                 std::fflush(stdout);
             }
             return false;
         }
-        const bhl::SosPacket kPkt{type, kDefaultDeviceId};
+        const bhl::SosPacket kPkt{type, device_id_};
         if (!lora_.StartSendSosAsync(kPkt)) {
             if (stdio_usb_connected()) {
                 std::printf("[LORA TX ERR] failed starting %s\n",
@@ -1569,26 +1637,42 @@ class LoraLink {
         std::printf("====================================================\n");
         if (ready_) {
             std::printf(
-                " LoRa : READY (ver=0x%02X) | %lu Hz | SF%u | BW=125kHz | "
-                "CR=4/%u | Sync=0x%02X | IRQ=%s\n",
-                lora_.ChipVersion(), static_cast<unsigned long>(kCfg.frequency_hz),
+                " LoRa : READY (ver=0x%02X) | node_id=%d | %lu Hz | SF%u | "
+                "BW=125kHz | CR=4/%u | Sync=0x%02X | IRQ=%s\n",
+                lora_.ChipVersion(), static_cast<int>(device_id_),
+                static_cast<unsigned long>(kCfg.frequency_hz),
                 static_cast<unsigned>(kCfg.spreading_factor),
                 static_cast<unsigned>(kCfg.coding_rate) + 4U, kCfg.sync_word,
                 lora_.IsDio0IrqEnabled() ? "ON" : "OFF");
         } else {
-            std::printf(" LoRa : NOT READY (%s, ver=0x%02X)\n",
+            std::printf(" LoRa : NOT READY (%s, ver=0x%02X) | node_id=%d\n",
                         LoraInitStatusToString(lora_.LastInitStatus()),
-                        lora_.ChipVersion());
+                        lora_.ChipVersion(), static_cast<int>(device_id_));
         }
         std::printf(" Pins : MISO=GP16 NSS=GP17 SCK=GP18 MOSI=GP19 "
                     "RST=GP20 DIO0=GP21\n");
-        std::printf(" LoRa Keys: [m]=SOS_MANUAL [k]=SOS_KINETIC [g]=SOS_GAS\n");
-        std::printf("            [a]=auto-TX (%s) [l]=stats+RSSI\n",
+        std::printf(" LoRa Keys: [r]=RX listen [t]=TX test packet [a]=auto-TX "
+                    "(%s)\n",
                     auto_tx_ ? "ON" : "OFF");
-        std::printf(" IMU Keys : [z]=zero [p]=pos_reset [c/r]=cal [0..3]=rot "
-                    "[t]=toggle CSV [h]=help\n");
+        std::printf("            [m]=SOS_MANUAL [k]=SOS_KINETIC [g]=SOS_GAS "
+                    "[l]=stats+RSSI\n");
+        std::printf(" IMU Keys : [z]=zero [p]=pos_reset [c]=cal [0..3]=rot "
+                    "[v]=toggle CSV [h]=help\n");
         std::printf("====================================================\n");
         std::fflush(stdout);
+        last_banner_time_ = get_absolute_time();
+        banner_printed_ = true;
+    }
+
+    void MaybePrintBannerOnUsbConnect(absolute_time_t now) {
+        if (!stdio_usb_connected()) {
+            return;
+        }
+        if (banner_printed_ &&
+            absolute_time_diff_us(last_banner_time_, now) < 1'000'000) {
+            return;
+        }
+        PrintBanner();
     }
 
     void PrintStats() {
@@ -1682,15 +1766,18 @@ class LoraLink {
     }
 
     bhl::LoRa lora_{};
+    int16_t device_id_ = ComputeBoardDeviceId();
     bool ready_ = false;
     bool tx_in_flight_ = false;
     bool auto_tx_ = false;
+    bool banner_printed_ = false;
     uint8_t auto_tx_idx_ = 0U;
     uint32_t prev_crc_errors_ = 0U;
     bhl::SosPacket pending_tx_pkt_{};
     absolute_time_t last_init_attempt_{};
     absolute_time_t tx_started_at_{};
     absolute_time_t last_auto_tx_{};
+    absolute_time_t last_banner_time_{};
 };
 
 void RunCalibration(bhl::Mpu6050GyroOrientation& tracker,
@@ -1799,9 +1886,28 @@ int main() {
 
     bool led_on = true;
     bool imu_csv_enabled = true;
+    bool usb_was_connected = stdio_usb_connected();
+
+    auto pause_imu_csv_for_lora = [&]() {
+        if (imu_csv_enabled) {
+            imu_csv_enabled = false;
+            if (stdio_usb_connected()) {
+                std::printf(
+                    "[IMU] CSV paused for LoRa console (press 'v' to "
+                    "resume)\n");
+                std::fflush(stdout);
+            }
+        }
+    };
 
     while (true) {
         const absolute_time_t kNow = get_absolute_time();
+        const bool kUsbConnected = stdio_usb_connected();
+        if (kUsbConnected && !usb_was_connected) {
+            lora_link.MaybePrintBannerOnUsbConnect(kNow);
+        }
+        usb_was_connected = kUsbConnected;
+
         lora_link.Poll(kNow, tft, kTftOk, kCyw43Ok);
 
         const int kCmd = getchar_timeout_us(0);
@@ -1834,7 +1940,7 @@ int main() {
         } else if (kCmd == '3') {
             tracker.SetMountRotation(bhl::MountRotation::kDeg270);
             EmitStatus("MOUNT_270");
-        } else if (kCmd == 'c' || kCmd == 'C' || kCmd == 'r' || kCmd == 'R') {
+        } else if (kCmd == 'c' || kCmd == 'C') {
             if (!imu_ready) {
                 imu_ready =
                     TryProbeAndInitSensor(tracker, active_bus, probe_err);
@@ -1846,23 +1952,34 @@ int main() {
             } else {
                 EmitSearchingDiag(probe_err);
             }
+        } else if (kCmd == 'r' || kCmd == 'R') {
+            pause_imu_csv_for_lora();
+            (void)lora_link.StartRxMode(kNow, tft, kTftOk);
+        } else if (kCmd == 't' || kCmd == 'T') {
+            pause_imu_csv_for_lora();
+            (void)lora_link.SendTestPacket(kNow, tft, kTftOk);
         } else if (kCmd == 'm' || kCmd == 'M') {
+            pause_imu_csv_for_lora();
             (void)lora_link.SendSos(bhl::SignalType::kSosManual, kNow, tft,
                                     kTftOk);
         } else if (kCmd == 'k' || kCmd == 'K') {
+            pause_imu_csv_for_lora();
             (void)lora_link.SendSos(bhl::SignalType::kSosKinetic, kNow, tft,
                                     kTftOk);
         } else if (kCmd == 'g' || kCmd == 'G') {
+            pause_imu_csv_for_lora();
             (void)lora_link.SendSos(bhl::SignalType::kSosGas, kNow, tft,
                                     kTftOk);
         } else if (kCmd == 'a' || kCmd == 'A') {
+            pause_imu_csv_for_lora();
             lora_link.ToggleAutoTx(kNow);
         } else if (kCmd == 'l' || kCmd == 'L') {
+            pause_imu_csv_for_lora();
             lora_link.PrintStats();
-        } else if (kCmd == 't' || kCmd == 'T') {
+        } else if (kCmd == 'v' || kCmd == 'V') {
             imu_csv_enabled = !imu_csv_enabled;
             if (stdio_usb_connected()) {
-                std::printf("[LORA CFG] imu_csv=%s\n",
+                std::printf("[IMU CFG] csv=%s\n",
                             imu_csv_enabled ? "ON" : "OFF");
                 std::fflush(stdout);
             }
