@@ -1577,7 +1577,7 @@ class LoraLink {
         }
 
         (void)lora_.EnableDio0Irq();
-        (void)lora_.StartReceive(true);
+        (void)lora_.StartReceive();
         ready_ = true;
         init_err_logged_ = false;
         init_retry_delay_ms_ = kInitRetryMinMs;
@@ -1607,7 +1607,7 @@ class LoraLink {
             }
             return true;
         }
-        if (!lora_.StartReceive(true)) {
+        if (!lora_.StartReceive()) {
             if (stdio_usb_connected()) {
                 std::printf("[LORA RX ERR] failed starting continuous RX\n");
                 std::fflush(stdout);
@@ -1668,7 +1668,7 @@ class LoraLink {
                             bhl::SignalTypeToString(type));
                 std::fflush(stdout);
             }
-            (void)lora_.StartReceive(true);
+            (void)lora_.StartReceive();
             return false;
         }
 
@@ -1706,7 +1706,7 @@ class LoraLink {
             const bool kPollOk = lora_.PollTxDone(&done);
             if (kPollOk && done) {
                 tx_in_flight_ = false;
-                (void)lora_.StartReceive(true);
+                (void)lora_.StartReceive();
                 const auto kBytes = pending_tx_pkt_.Encode();
                 if (stdio_usb_connected()) {
                     std::printf(
@@ -1726,7 +1726,7 @@ class LoraLink {
                                 static_cast<int64_t>(kTxTimeoutMs) * 1000) {
                 tx_in_flight_ = false;
                 (void)lora_.Standby();
-                (void)lora_.StartReceive(true);
+                (void)lora_.StartReceive();
                 if (stdio_usb_connected()) {
                     std::printf(
                         "[LORA TX TIMEOUT] %s\n",
@@ -1842,13 +1842,10 @@ class LoraLink {
         }
         int16_t rssi = 0;
         const bool kRssiOk = lora_.ReadCurrentRssiDbm(rssi);
-        std::printf(
-            "[LORA STATS] tx=%lu rx=%lu crc_err=%lu tx_to=%lu bad_sos=%lu",
-            static_cast<unsigned long>(lora_.TxCount()),
-            static_cast<unsigned long>(lora_.RxCount()),
-            static_cast<unsigned long>(lora_.CrcErrorCount()),
-            static_cast<unsigned long>(lora_.TxTimeoutCount()),
-            static_cast<unsigned long>(lora_.InvalidPacketCount()));
+        std::printf("[LORA STATS] tx=%lu rx=%lu crc_err=%lu",
+                    static_cast<unsigned long>(lora_.TxCount()),
+                    static_cast<unsigned long>(lora_.RxCount()),
+                    static_cast<unsigned long>(lora_.CrcErrorCount()));
         if (kRssiOk) {
             std::printf(" | noise_rssi=%d dBm\n", static_cast<int>(rssi));
         } else {

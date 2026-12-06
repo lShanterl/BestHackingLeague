@@ -56,10 +56,6 @@ struct Vec3f {
 
     float Norm() const { return std::sqrt(NormSq()); }
 
-    static constexpr float Dot(const Vec3f& a, const Vec3f& b) {
-        return a.x * b.x + a.y * b.y + a.z * b.z;
-    }
-
     static constexpr Vec3f Cross(const Vec3f& a, const Vec3f& b) {
         return {
             a.y * b.z - a.z * b.y,
@@ -142,48 +138,6 @@ struct Quatf {
     // Inverse rotation (world frame to body frame): q* * (0, v) * q.
     Vec3f RotateInv(const Vec3f& v) const { return Conjugate().Rotate(v); }
 
-    // Shortest-arc quaternion rotating unit vector `from` onto unit vector
-    // `to`.
-    static Quatf FromUnitVectors(const Vec3f& from, const Vec3f& to) {
-        const float kDot = std::clamp(Vec3f::Dot(from, to), -1.0F, 1.0F);
-        if (kDot > 0.99999F) {
-            return Identity();
-        }
-        if (kDot < -0.99999F) {
-            const Vec3f kOrtho = (std::fabs(from.x) < 0.9F)
-                                     ? Vec3f{1.0F, 0.0F, 0.0F}
-                                     : Vec3f{0.0F, 1.0F, 0.0F};
-            Vec3f axis = Vec3f::Cross(from, kOrtho);
-            const float kNorm = axis.Norm();
-            if (kNorm < 1e-6F) {
-                return {0.0F, 1.0F, 0.0F, 0.0F};
-            }
-            axis = axis * (1.0F / kNorm);
-            return {0.0F, axis.x, axis.y, axis.z};
-        }
-        const Vec3f kC = Vec3f::Cross(from, to);
-        return Quatf{1.0F + kDot, kC.x, kC.y, kC.z}.Normalized();
-    }
-
-    // Exponential map exp(0.5 * dtheta_rad) for exact SO(3) integration.
-    static Quatf FromRotVec(const Vec3f& dtheta_rad) {
-        const float kAngle = dtheta_rad.Norm();
-        const float kHalf = 0.5F * kAngle;
-        float half_sinc = 0.5F;
-        if (kAngle > 1e-4F) {
-            half_sinc = std::sin(kHalf) / kAngle;
-        } else {
-            const float kA2 = kAngle * kAngle;
-            half_sinc = 0.5F - (kA2 / 48.0F);
-        }
-        return {
-            std::cos(kHalf),
-            dtheta_rad.x * half_sinc,
-            dtheta_rad.y * half_sinc,
-            dtheta_rad.z * half_sinc,
-        };
-    }
-
     static Quatf FromEulerDeg(float roll_deg, float pitch_deg, float yaw_deg) {
         constexpr float kHalfDegToRad = 0.00872664626F;
         const float kHr = roll_deg * kHalfDegToRad;
@@ -195,28 +149,6 @@ struct Quatf {
         return (kQz * kQx * kQy).Normalized();
     }
 
-    // Intrinsic ZXY Tait-Bryan angles (yaw around Z, pitch around X, roll
-    // around Y) in degrees for +X=Right, +Y=Forward, +Z=Up.
-    EulerAnglesDeg ToEulerDeg() const {
-        constexpr float kRadToDeg = 57.295779513F;
-        const Quatf kQ = Normalized();
-
-        const float kSinp =
-            std::clamp(2.0F * (kQ.y * kQ.z + kQ.w * kQ.x), -1.0F, 1.0F);
-        const float kPitch = std::asin(kSinp) * kRadToDeg;
-
-        const float kRoll =
-            std::atan2(2.0F * (kQ.w * kQ.y - kQ.x * kQ.z),
-                       1.0F - 2.0F * (kQ.x * kQ.x + kQ.y * kQ.y)) *
-            kRadToDeg;
-
-        const float kYaw =
-            std::atan2(2.0F * (kQ.w * kQ.z - kQ.x * kQ.y),
-                       1.0F - 2.0F * (kQ.x * kQ.x + kQ.z * kQ.z)) *
-            kRadToDeg;
-
-        return {kRoll, kPitch, kYaw};
-    }
 };
 
 // ============================================================================
@@ -551,63 +483,6 @@ class Mpu6050Gyro {
         initialized_ = false;
     }
 
-    bool ProbeWhoAmI(uint8_t address, uint8_t* who_am_i_out = nullptr) {
-        if (!hal_.Init()) {
-            return false;
-        }
-        uint8_t who = 0U;
-        if (!hal_.ReadRegs(address, kRegWhoAmI, &who, 1U)) {
-            return false;
-        }
-        if (who_am_i_out != nullptr) {
-            *who_am_i_out = who;
-        }
-        return true;
-    }
-
-    // Reads ONLY the 6 gyroscope output bytes (0x43..0x48).
-    bool ReadRawGyro(GyroRaw& out) {
-        if (!initialized_) {
-            return false;
-        }
-        std::array<uint8_t, 6> buf{};
-        if (!hal_.ReadRegs(config_.address, kRegGyroXoutH, buf.data(),
-                           buf.size())) {
-            return false;
-        }
-
-        bool all_zero = true;
-        for (uint8_t byte : buf) {
-            if (byte != 0U) {
-                all_zero = false;
-                break;
-            }
-        }
-        if (all_zero) {
-            if (zero_streak_ < 255U) {
-                ++zero_streak_;
-            }
-            if (zero_streak_ >= 20U) {
-                uint8_t pwr = 0x40U;
-                if (!hal_.ReadRegs(config_.address, kRegPwrMgmt1, &pwr, 1U) ||
-                    (pwr & 0x40U) != 0U) {
-                    return false;
-                }
-            }
-        } else {
-            zero_streak_ = 0U;
-        }
-
-        auto to_i16 = [](uint8_t hi, uint8_t lo) -> int16_t {
-            return static_cast<int16_t>((static_cast<uint16_t>(hi) << 8U) |
-                                        static_cast<uint16_t>(lo));
-        };
-        out.gx = to_i16(buf[0], buf[1]);
-        out.gy = to_i16(buf[2], buf[3]);
-        out.gz = to_i16(buf[4], buf[5]);
-        return true;
-    }
-
     // Burst-reads accelerometer (0x3B..0x40), temperature (0x41..0x42), and
     // gyroscope (0x43..0x48) in one 14-byte I2C transaction.
     bool ReadRawAccelGyro(AccelRaw& accel_out, GyroRaw& gyro_out) {
@@ -687,28 +562,6 @@ class Mpu6050Gyro {
         return 16384.0F;
     }
 
-    bool ReadGyroDps(Vec3f& gyro_dps) {
-        GyroRaw raw{};
-        if (!ReadRawGyro(raw)) {
-            return false;
-        }
-        const float kInvLsb = 1.0F / LsbPerDps(config_.gyro_range);
-        gyro_dps.x = static_cast<float>(raw.gx) * kInvLsb;
-        gyro_dps.y = static_cast<float>(raw.gy) * kInvLsb;
-        gyro_dps.z = static_cast<float>(raw.gz) * kInvLsb;
-        return true;
-    }
-
-    bool ReadGyroRadps(Vec3f& gyro_radps) {
-        constexpr float kDegToRad = 0.01745329252F;
-        Vec3f dps{};
-        if (!ReadGyroDps(dps)) {
-            return false;
-        }
-        gyro_radps = dps * kDegToRad;
-        return true;
-    }
-
     static constexpr float LsbPerDps(GyroRange range) {
         switch (range) {
             case GyroRange::kDps250:
@@ -723,7 +576,6 @@ class Mpu6050Gyro {
         return 65.5F;
     }
 
-    bool IsInitialized() const { return initialized_; }
     InitStatus LastInitStatus() const { return last_init_status_; }
     const char* LastInitStatusStr() const {
         switch (last_init_status_) {
@@ -750,8 +602,6 @@ class Mpu6050Gyro {
     uint8_t WhoAmI() const { return who_am_i_; }
     const Mpu6050GyroConfig& Config() const { return config_; }
     I2cHal& GetHal() { return hal_; }
-    const I2cHal& GetHal() const { return hal_; }
-
     void SetHal(I2cHal hal) {
         Deinit();
         hal_ = std::move(hal);
@@ -764,7 +614,6 @@ class Mpu6050Gyro {
     static constexpr uint8_t kRegGyroConfig = 0x1BU;
     static constexpr uint8_t kRegAccelConfig = 0x1CU;
     static constexpr uint8_t kRegAccelXoutH = 0x3BU;
-    static constexpr uint8_t kRegGyroXoutH = 0x43U;
     static constexpr uint8_t kRegPwrMgmt1 = 0x6BU;
     static constexpr uint8_t kRegWhoAmI = 0x75U;
 
@@ -1001,22 +850,17 @@ class GyroOrientationTracker {
         tilt_zone_ = TiltZone::kDeadzone;
     }
 
-    void SetBiasDps(const Vec3f& bias_dps) { bias_dps_ = bias_dps; }
     void SetTiltDriveConfig(const TiltDriveConfig& cfg) { drive_cfg_ = cfg; }
     void SetMountRotation(MountRotation rot) {
         mount_rotation_ = rot;
         ZeroOrientation();
     }
-    MountRotation GetMountRotation() const { return mount_rotation_; }
-
-    bool IsReady() const { return ready_; }
     uint8_t ConsecutiveFailures() const { return consecutive_failures_; }
     Quatf OrientationQuat() const { return orientation_; }
     EulerAnglesDeg OrientationEulerDeg() const {
         return {roll_deg_, pitch_deg_, yaw_deg_};
     }
     Vec3f LastGyroDps() const { return last_rate_dps_; }
-    Vec3f BiasDps() const { return bias_dps_; }
     Vec2f PositionM() const { return position_m_; }
     Vec2f VelocityMps() const { return velocity_mps_; }
     float TiltDeg() const { return tilt_deg_; }
@@ -1194,9 +1038,6 @@ class FallDetector {
         }
         return false;
     }
-
-    const FallConfig& Config() const { return config_; }
-
   private:
     FallConfig config_{};
     bool saw_peak_ = false;

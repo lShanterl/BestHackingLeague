@@ -76,49 +76,23 @@ struct SosPacket {
         };
     }
 
-    bool EncodeTo(uint8_t* out, size_t capacity, size_t& out_len) const {
-        if (out == nullptr || capacity < kEncodedSize || !IsValid()) {
-            out_len = 0U;
-            return false;
-        }
-        const std::array<uint8_t, kEncodedSize> kBytes = Encode();
-        for (size_t i = 0; i < kEncodedSize; ++i) {
-            out[i] = kBytes[i];
-        }
-        out_len = kEncodedSize;
-        return true;
-    }
-
     static constexpr bool Decode(const uint8_t* data, size_t len,
                                  SosPacket& out, bool exact_length = true) {
-        if (data == nullptr) {
+        if (data == nullptr ||
+            (exact_length ? len != kEncodedSize : len < kEncodedSize) ||
+            !IsValidSignalType(data[0])) {
             return false;
         }
-        if (exact_length ? (len != kEncodedSize) : (len < kEncodedSize)) {
-            return false;
-        }
-        if (!IsValidSignalType(data[0])) {
-            return false;
-        }
-        const uint16_t kRawId =
+        const uint16_t raw_id =
             static_cast<uint16_t>((static_cast<uint16_t>(data[1]) << 8U) |
-                                  static_cast<uint16_t>(data[2]));
-        const int16_t kSignedId =
-            (kRawId >= 0x8000U)
-                ? static_cast<int16_t>(static_cast<int32_t>(kRawId) - 65536)
-                : static_cast<int16_t>(kRawId);
+                                  data[2]);
         out.signal_type = static_cast<SignalType>(data[0]);
-        out.device_id = kSignedId;
+        out.device_id = static_cast<int16_t>(
+            raw_id >= 0x8000U ? static_cast<int32_t>(raw_id) - 65536
+                             : raw_id);
         return true;
     }
 
-    constexpr bool operator==(const SosPacket& other) const {
-        return signal_type == other.signal_type && device_id == other.device_id;
-    }
-
-    constexpr bool operator!=(const SosPacket& other) const {
-        return !(*this == other);
-    }
 };
 
 // ============================================================================
@@ -209,7 +183,6 @@ struct RxMetadata {
     float snr_db = 0.0F;
     int8_t snr_quarter_db = 0;
     uint8_t raw_rssi = 0U;
-    bool crc_ok = true;
 };
 
 // ============================================================================
@@ -239,7 +212,6 @@ struct RxMetadata {
 //   bool AttachDio0Irq(void (*callback)(void*), void* context);
 //   void DetachDio0Irq();
 //   void DelayMs(uint32_t ms) const;
-//   void DelayUs(uint32_t us) const;
 
 #if BHL_LORA_HAS_PICO_SDK
 
@@ -459,10 +431,6 @@ class PicoLoraSpiHal {
 
     void DelayMs(uint32_t ms) const { sleep_ms(ms); }
 
-    void DelayUs(uint32_t us) const { sleep_us(us); }
-
-    const PicoLoraSpiConfig& Config() const { return config_; }
-
   private:
     static constexpr uint8_t kMaxRp2040Gpio = 30U;
 
@@ -556,21 +524,17 @@ class Sx127x {
           chip_version_(other.chip_version_),
           initialized_(other.initialized_),
           tx_busy_(other.tx_busy_),
-          rx_active_(other.rx_active_),
           dio0_irq_enabled_(false),
           dio0_irq_pending_(other.dio0_irq_pending_),
           user_dio0_cb_(other.user_dio0_cb_),
           user_dio0_ctx_(other.user_dio0_ctx_),
           tx_count_(other.tx_count_),
           rx_count_(other.rx_count_),
-          crc_error_count_(other.crc_error_count_),
-          tx_timeout_count_(other.tx_timeout_count_),
-          invalid_packet_count_(other.invalid_packet_count_) {
+          crc_error_count_(other.crc_error_count_) {
         const bool kWasIrqEnabled = other.dio0_irq_enabled_;
         other.DisableDio0Irq();
         other.initialized_ = false;
         other.tx_busy_ = false;
-        other.rx_active_ = false;
         other.dio0_irq_pending_ = false;
         if (kWasIrqEnabled && initialized_) {
             (void)EnableDio0Irq(user_dio0_cb_, user_dio0_ctx_);
@@ -591,7 +555,6 @@ class Sx127x {
             chip_version_ = other.chip_version_;
             initialized_ = other.initialized_;
             tx_busy_ = other.tx_busy_;
-            rx_active_ = other.rx_active_;
             dio0_irq_enabled_ = false;
             dio0_irq_pending_ = other.dio0_irq_pending_;
             user_dio0_cb_ = kUserCb;
@@ -599,12 +562,9 @@ class Sx127x {
             tx_count_ = other.tx_count_;
             rx_count_ = other.rx_count_;
             crc_error_count_ = other.crc_error_count_;
-            tx_timeout_count_ = other.tx_timeout_count_;
-            invalid_packet_count_ = other.invalid_packet_count_;
 
             other.initialized_ = false;
             other.tx_busy_ = false;
-            other.rx_active_ = false;
             other.dio0_irq_pending_ = false;
 
             if (kWasIrqEnabled && initialized_) {
@@ -630,7 +590,6 @@ class Sx127x {
         }
         initialized_ = false;
         tx_busy_ = false;
-        rx_active_ = false;
 
         // Hardware reset: >= 100 us low pulse, then >= 5 ms recovery.
         hal_.SetReset(true);
@@ -721,7 +680,6 @@ class Sx127x {
         hal_.Deinit();
         initialized_ = false;
         tx_busy_ = false;
-        rx_active_ = false;
         dio0_irq_pending_ = false;
     }
 
@@ -760,8 +718,6 @@ class Sx127x {
 
     bool HasPendingDio0Irq() const { return dio0_irq_pending_; }
 
-    void ClearPendingDio0Irq() { dio0_irq_pending_ = false; }
-
     // ISR-safe handler; called automatically via EnableDio0Irq() or from a
     // shared application GPIO IRQ dispatcher on DIO0 rising edge.
     void OnDio0Irq() {
@@ -771,98 +727,19 @@ class Sx127x {
         }
     }
 
-    bool IsInitialized() const { return initialized_; }
-
     InitStatus LastInitStatus() const { return last_init_status_; }
 
     uint8_t ChipVersion() const { return chip_version_; }
 
     const LoRaConfig& Config() const { return config_; }
 
-    SpiHal& Hal() { return hal_; }
-    const SpiHal& Hal() const { return hal_; }
-
-    bool Sleep() {
-        if (!initialized_) {
-            return false;
-        }
-        tx_busy_ = false;
-        rx_active_ = false;
-        dio0_irq_pending_ = false;
-        return SetOpMode(kModeSleep);
-    }
-
     bool Standby() {
         if (!initialized_) {
             return false;
         }
         tx_busy_ = false;
-        rx_active_ = false;
         dio0_irq_pending_ = false;
         return SetOpMode(kModeStdby);
-    }
-
-    bool SetFrequency(uint32_t frequency_hz) {
-        if (!initialized_ || frequency_hz < kMinFreqHz ||
-            frequency_hz > kMaxFreqHz) {
-            return false;
-        }
-        if (!Standby()) {
-            return false;
-        }
-        config_.frequency_hz = frequency_hz;
-        if (!SetOpMode(kModeStdby)) {
-            return false;
-        }
-        return ApplyFrequency(frequency_hz);
-    }
-
-    bool SetTxPower(int8_t tx_power_dbm, bool use_pa_boost = true) {
-        if (!initialized_) {
-            return false;
-        }
-        if (!Standby()) {
-            return false;
-        }
-        config_.tx_power_dbm = tx_power_dbm;
-        config_.use_pa_boost = use_pa_boost;
-        return ApplyTxPower(tx_power_dbm, use_pa_boost);
-    }
-
-    bool SetSyncWord(uint8_t sync_word) {
-        if (!initialized_) {
-            return false;
-        }
-        if (!Standby()) {
-            return false;
-        }
-        config_.sync_word = sync_word;
-        return hal_.WriteReg(kRegSyncWord, sync_word);
-    }
-
-    // Blocking raw packet transmission.
-    bool SendPacket(const uint8_t* data, size_t len,
-                    uint32_t timeout_ms = 2000U) {
-        if (!StartSendAsync(data, len)) {
-            return false;
-        }
-        const uint32_t kMaxWaitMs = std::max<uint32_t>(timeout_ms, 1U);
-        for (uint32_t elapsed = 0U; elapsed < kMaxWaitMs; ++elapsed) {
-            bool done = false;
-            if (!PollTxDone(&done)) {
-                (void)Standby();
-                return false;
-            }
-            if (done) {
-                return true;
-            }
-            hal_.DelayMs(1U);
-        }
-
-        ++tx_timeout_count_;
-        (void)hal_.WriteReg(kRegIrqFlags, kIrqAllMask);
-        (void)Standby();
-        return false;
     }
 
     // Non-blocking raw packet transmission (check completion with PollTxDone).
@@ -887,7 +764,6 @@ class Sx127x {
             return false;
         }
         tx_busy_ = true;
-        rx_active_ = false;
         return true;
     }
 
@@ -928,23 +804,6 @@ class Sx127x {
         return true;
     }
 
-    bool IsTxBusy() const { return tx_busy_; }
-
-    // Typed SOS frame transmission (8-bit SignalType + 16-bit int16 device ID).
-    bool SendSos(SignalType type, int16_t device_id,
-                 uint32_t timeout_ms = 2000U) {
-        return SendSos(SosPacket{type, device_id}, timeout_ms);
-    }
-
-    bool SendSos(const SosPacket& packet, uint32_t timeout_ms = 2000U) {
-        if (!packet.IsValid()) {
-            return false;
-        }
-        const std::array<uint8_t, SosPacket::kEncodedSize> kBytes =
-            packet.Encode();
-        return SendPacket(kBytes.data(), kBytes.size(), timeout_ms);
-    }
-
     bool StartSendSosAsync(const SosPacket& packet) {
         if (!packet.IsValid()) {
             return false;
@@ -954,8 +813,8 @@ class Sx127x {
         return StartSendAsync(kBytes.data(), kBytes.size());
     }
 
-    // Enter RX Continuous or RX Single mode.
-    bool StartReceive(bool continuous = true) {
+    // Enter continuous RX mode.
+    bool StartReceive() {
         if (!initialized_) {
             return false;
         }
@@ -969,14 +828,11 @@ class Sx127x {
             return false;
         }
         dio0_irq_pending_ = false;
-        if (!SetOpMode(continuous ? kModeRxContinuous : kModeRxSingle)) {
+        if (!SetOpMode(kModeRxContinuous)) {
             return false;
         }
-        rx_active_ = true;
         return true;
     }
-
-    bool IsRxActive() const { return rx_active_; }
 
     // Checks whether an RX packet has finished arriving (via DIO0 IRQ/pin or
     // IRQ register).
@@ -993,7 +849,6 @@ class Sx127x {
         }
         if ((irq_flags & kIrqRxTimeout) != 0U) {
             (void)hal_.WriteReg(kRegIrqFlags, kIrqRxTimeout);
-            rx_active_ = false;
         }
         if ((irq_flags & kIrqRxDone) == 0U) {
             dio0_irq_pending_ = false;
@@ -1057,7 +912,7 @@ class Sx127x {
             uint8_t raw_rssi = 0U;
             (void)hal_.ReadReg(kRegPktSnrValue, raw_snr);
             (void)hal_.ReadReg(kRegPktRssiValue, raw_rssi);
-            *out_meta = ComputeRxMetadata(raw_rssi, raw_snr, !kCrcError);
+            *out_meta = ComputeRxMetadata(raw_rssi, raw_snr);
         }
 
         (void)hal_.WriteReg(kRegIrqFlags, static_cast<uint8_t>(
@@ -1065,20 +920,6 @@ class Sx127x {
                                               kIrqValidHeader));
         out_len = nb_bytes;
         ++rx_count_;
-        return true;
-    }
-
-    // Receives and decodes a typed 3-byte SOS packet if one is ready.
-    bool ReceiveSos(SosPacket& out_packet, RxMetadata* out_meta = nullptr) {
-        std::array<uint8_t, kMaxPayloadBytes> rx_buf{};
-        size_t rx_len = 0U;
-        if (!ReadPacket(rx_buf.data(), rx_buf.size(), rx_len, out_meta)) {
-            return false;
-        }
-        if (!SosPacket::Decode(rx_buf.data(), rx_len, out_packet, true)) {
-            ++invalid_packet_count_;
-            return false;
-        }
         return true;
     }
 
@@ -1097,9 +938,6 @@ class Sx127x {
     uint32_t TxCount() const { return tx_count_; }
     uint32_t RxCount() const { return rx_count_; }
     uint32_t CrcErrorCount() const { return crc_error_count_; }
-    uint32_t TxTimeoutCount() const { return tx_timeout_count_; }
-    uint32_t InvalidPacketCount() const { return invalid_packet_count_; }
-
   private:
     // SX127x LoRa Register Map
     static constexpr uint8_t kRegFifo = 0x00U;
@@ -1147,7 +985,6 @@ class Sx127x {
     static constexpr uint8_t kModeStdby = 0x01U;
     static constexpr uint8_t kModeTx = 0x03U;
     static constexpr uint8_t kModeRxContinuous = 0x05U;
-    static constexpr uint8_t kModeRxSingle = 0x06U;
 
     // IRQ flags
     static constexpr uint8_t kIrqRxTimeout = 0x80U;
@@ -1167,7 +1004,6 @@ class Sx127x {
     uint8_t chip_version_ = 0U;
     bool initialized_ = false;
     bool tx_busy_ = false;
-    bool rx_active_ = false;
     bool dio0_irq_enabled_ = false;
     volatile bool dio0_irq_pending_ = false;
     Dio0Callback user_dio0_cb_ = nullptr;
@@ -1175,8 +1011,6 @@ class Sx127x {
     uint32_t tx_count_ = 0U;
     uint32_t rx_count_ = 0U;
     uint32_t crc_error_count_ = 0U;
-    uint32_t tx_timeout_count_ = 0U;
-    uint32_t invalid_packet_count_ = 0U;
 
     static void HalDio0Trampoline(void* context) {
         if (context != nullptr) {
@@ -1226,13 +1060,11 @@ class Sx127x {
         return (config_.frequency_hz <= kLowFreqBandLimitHz) ? -164 : -157;
     }
 
-    RxMetadata ComputeRxMetadata(uint8_t raw_rssi, uint8_t raw_snr,
-                                 bool crc_ok) const {
+    RxMetadata ComputeRxMetadata(uint8_t raw_rssi, uint8_t raw_snr) const {
         RxMetadata meta{};
         meta.raw_rssi = raw_rssi;
         meta.snr_quarter_db = static_cast<int8_t>(raw_snr);
         meta.snr_db = static_cast<float>(meta.snr_quarter_db) * 0.25F;
-        meta.crc_ok = crc_ok;
 
         const int32_t kOffset = RssiOffsetDbm();
         if (meta.snr_quarter_db < 0) {

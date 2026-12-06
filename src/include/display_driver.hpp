@@ -2,10 +2,8 @@
 
 #include <algorithm>
 #include <array>
-#include <cstdarg>
 #include <cstddef>
 #include <cstdint>
-#include <cstdio>
 #include <type_traits>
 #include <utility>
 
@@ -40,16 +38,9 @@ inline constexpr uint16_t kBlack = 0x0000U;
 inline constexpr uint16_t kWhite = 0xFFFFU;
 inline constexpr uint16_t kRed = 0xF800U;
 inline constexpr uint16_t kGreen = 0x07E0U;
-inline constexpr uint16_t kBlue = 0x001FU;
 inline constexpr uint16_t kCyan = 0x07FFU;
-inline constexpr uint16_t kMagenta = 0xF81FU;
 inline constexpr uint16_t kYellow = 0xFFE0U;
-inline constexpr uint16_t kOrange = 0xFD20U;
 inline constexpr uint16_t kGray = 0x8410U;
-inline constexpr uint16_t kDarkGray = 0x4208U;
-inline constexpr uint16_t kDarkBg = 0x0841U;
-inline constexpr uint16_t kNavy = 0x000FU;
-inline constexpr uint16_t kDarkGreen = 0x03E0U;
 
 }  // namespace color
 
@@ -76,20 +67,6 @@ enum class Rotation : uint8_t {
 //   - RST  -> GP14 (Pin 19)
 // Note: Pico W GPIO23, GPIO24, GPIO25, GPIO29 are reserved for CYW43 wireless.
 //
-// Any custom HAL for another MCU or host test must provide:
-//   bool Init();
-//   void Deinit();
-//   void SetCs(bool active);
-//   void SetDc(bool is_data);
-//   void SetReset(bool active);
-//   void SetBacklight(bool on);
-//   void DelayMs(uint32_t ms) const;
-//   void DelayUs(uint32_t us) const;
-//   void WriteByte(uint8_t byte);
-//   void WriteBytes(const uint8_t* data, size_t len);
-//   void WriteRepeat16(uint16_t word, uint32_t count);
-//   void WritePixels16(const uint16_t* pixels, uint32_t count);
-
 #if BHL_HAS_PICO_SDK
 
 struct PicoSpiConfig {
@@ -122,7 +99,6 @@ class PicoSpiHal {
         : config_(other.config_),
           dma_chan_(other.dma_chan_),
           spi_bits_(other.spi_bits_),
-          dma_fill_word_(other.dma_fill_word_),
           dma_busy_(false),
           initialized_(other.initialized_) {
         other.WaitAsync();
@@ -137,7 +113,6 @@ class PicoSpiHal {
             config_ = other.config_;
             dma_chan_ = other.dma_chan_;
             spi_bits_ = other.spi_bits_;
-            dma_fill_word_ = other.dma_fill_word_;
             dma_busy_ = false;
             initialized_ = other.initialized_;
             other.dma_chan_ = -1;
@@ -294,29 +269,6 @@ class PicoSpiHal {
         WaitSpiIdle();
     }
 
-    void WriteRepeat16(uint16_t word, uint32_t count) {
-        if (count == 0U) {
-            return;
-        }
-        WaitAsync();
-        SetSpiBits(16U);
-        spi_hw_t* hw = spi_get_hw(config_.spi);
-
-        if (dma_chan_ >= 0 && count >= kDmaThreshold) {
-            dma_fill_word_ = word;
-            StartDma16(&dma_fill_word_, count, false);
-            dma_channel_wait_for_finish_blocking(static_cast<uint>(dma_chan_));
-        } else {
-            for (uint32_t i = 0; i < count; ++i) {
-                while ((hw->sr & SPI_SSPSR_TNF_BITS) == 0U) {
-                    tight_loop_contents();
-                }
-                hw->dr = word;
-            }
-        }
-        WaitSpiIdle();
-    }
-
     void WritePixels16(const uint16_t* pixels, uint32_t count) {
         if (count == 0U || pixels == nullptr) {
             return;
@@ -364,17 +316,12 @@ class PicoSpiHal {
         dma_busy_ = false;
     }
 
-    uint32_t ActualBaudrateHz() const { return spi_get_baudrate(config_.spi); }
-
-    bool HasDma() const { return dma_chan_ >= 0; }
-
   private:
     static constexpr uint32_t kDmaThreshold = 16U;
 
     PicoSpiConfig config_{};
     int dma_chan_ = -1;
     uint8_t spi_bits_ = 8U;
-    uint16_t dma_fill_word_ = 0U;
     bool dma_busy_ = false;
     bool initialized_ = false;
 
@@ -419,108 +366,57 @@ class PicoSpiHal {
 
 #endif  // BHL_HAS_PICO_SDK
 
-// ============================================================================
-// 3. Compact 5x7 ASCII Font (0x20..0x7E, 475 bytes in Flash)
-// ============================================================================
 namespace detail {
 
-// Column-major 5x7 bitmap: bit 0 = top pixel, bit 6 = bottom pixel.
 inline constexpr std::array<std::array<uint8_t, 5>, 95> kFont5x7 = {{
-    {{0x00, 0x00, 0x00, 0x00, 0x00}},  // ' '
-    {{0x00, 0x00, 0x5F, 0x00, 0x00}},  // '!'
-    {{0x00, 0x07, 0x00, 0x07, 0x00}},  // '"'
-    {{0x14, 0x7F, 0x14, 0x7F, 0x14}},  // '#'
-    {{0x24, 0x2A, 0x7F, 0x2A, 0x12}},  // '$'
-    {{0x23, 0x13, 0x08, 0x64, 0x62}},  // '%'
-    {{0x36, 0x49, 0x55, 0x22, 0x50}},  // '&'
-    {{0x00, 0x05, 0x03, 0x00, 0x00}},  // '\''
-    {{0x00, 0x1C, 0x22, 0x41, 0x00}},  // '('
-    {{0x00, 0x41, 0x22, 0x1C, 0x00}},  // ')'
-    {{0x14, 0x08, 0x3E, 0x08, 0x14}},  // '*'
-    {{0x08, 0x08, 0x3E, 0x08, 0x08}},  // '+'
-    {{0x00, 0x50, 0x30, 0x00, 0x00}},  // ','
-    {{0x08, 0x08, 0x08, 0x08, 0x08}},  // '-'
-    {{0x00, 0x60, 0x60, 0x00, 0x00}},  // '.'
-    {{0x20, 0x10, 0x08, 0x04, 0x02}},  // '/'
-    {{0x3E, 0x51, 0x49, 0x45, 0x3E}},  // '0'
-    {{0x00, 0x42, 0x7F, 0x40, 0x00}},  // '1'
-    {{0x42, 0x61, 0x51, 0x49, 0x46}},  // '2'
-    {{0x21, 0x41, 0x45, 0x4B, 0x31}},  // '3'
-    {{0x18, 0x14, 0x12, 0x7F, 0x10}},  // '4'
-    {{0x27, 0x45, 0x45, 0x45, 0x39}},  // '5'
-    {{0x3C, 0x4A, 0x49, 0x49, 0x30}},  // '6'
-    {{0x01, 0x71, 0x09, 0x05, 0x03}},  // '7'
-    {{0x36, 0x49, 0x49, 0x49, 0x36}},  // '8'
-    {{0x06, 0x49, 0x49, 0x29, 0x1E}},  // '9'
-    {{0x00, 0x36, 0x36, 0x00, 0x00}},  // ':'
-    {{0x00, 0x56, 0x36, 0x00, 0x00}},  // ';'
-    {{0x08, 0x14, 0x22, 0x41, 0x00}},  // '<'
-    {{0x14, 0x14, 0x14, 0x14, 0x14}},  // '='
-    {{0x00, 0x41, 0x22, 0x14, 0x08}},  // '>'
-    {{0x02, 0x01, 0x51, 0x09, 0x06}},  // '?'
-    {{0x32, 0x49, 0x79, 0x41, 0x3E}},  // '@'
-    {{0x7E, 0x11, 0x11, 0x11, 0x7E}},  // 'A'
-    {{0x7F, 0x49, 0x49, 0x49, 0x36}},  // 'B'
-    {{0x3E, 0x41, 0x41, 0x41, 0x22}},  // 'C'
-    {{0x7F, 0x41, 0x41, 0x22, 0x1C}},  // 'D'
-    {{0x7F, 0x49, 0x49, 0x49, 0x41}},  // 'E'
-    {{0x7F, 0x09, 0x09, 0x09, 0x01}},  // 'F'
-    {{0x3E, 0x41, 0x49, 0x49, 0x7A}},  // 'G'
-    {{0x7F, 0x08, 0x08, 0x08, 0x7F}},  // 'H'
-    {{0x00, 0x41, 0x7F, 0x41, 0x00}},  // 'I'
-    {{0x20, 0x40, 0x41, 0x3F, 0x01}},  // 'J'
-    {{0x7F, 0x08, 0x14, 0x22, 0x41}},  // 'K'
-    {{0x7F, 0x40, 0x40, 0x40, 0x40}},  // 'L'
-    {{0x7F, 0x02, 0x0C, 0x02, 0x7F}},  // 'M'
-    {{0x7F, 0x04, 0x08, 0x10, 0x7F}},  // 'N'
-    {{0x3E, 0x41, 0x41, 0x41, 0x3E}},  // 'O'
-    {{0x7F, 0x09, 0x09, 0x09, 0x06}},  // 'P'
-    {{0x3E, 0x41, 0x51, 0x21, 0x5E}},  // 'Q'
-    {{0x7F, 0x09, 0x19, 0x29, 0x46}},  // 'R'
-    {{0x46, 0x49, 0x49, 0x49, 0x31}},  // 'S'
-    {{0x01, 0x01, 0x7F, 0x01, 0x01}},  // 'T'
-    {{0x3F, 0x40, 0x40, 0x40, 0x3F}},  // 'U'
-    {{0x1F, 0x20, 0x40, 0x20, 0x1F}},  // 'V'
-    {{0x3F, 0x40, 0x38, 0x40, 0x3F}},  // 'W'
-    {{0x63, 0x14, 0x08, 0x14, 0x63}},  // 'X'
-    {{0x07, 0x08, 0x70, 0x08, 0x07}},  // 'Y'
-    {{0x61, 0x51, 0x49, 0x45, 0x43}},  // 'Z'
-    {{0x00, 0x7F, 0x41, 0x41, 0x00}},  // '['
-    {{0x02, 0x04, 0x08, 0x10, 0x20}},  // '\\'
-    {{0x00, 0x41, 0x41, 0x7F, 0x00}},  // ']'
-    {{0x04, 0x02, 0x01, 0x02, 0x04}},  // '^'
-    {{0x40, 0x40, 0x40, 0x40, 0x40}},  // '_'
-    {{0x00, 0x01, 0x02, 0x04, 0x00}},  // '`'
-    {{0x20, 0x54, 0x54, 0x54, 0x78}},  // 'a'
-    {{0x7F, 0x48, 0x44, 0x44, 0x38}},  // 'b'
-    {{0x38, 0x44, 0x44, 0x44, 0x20}},  // 'c'
-    {{0x38, 0x44, 0x44, 0x48, 0x7F}},  // 'd'
-    {{0x38, 0x54, 0x54, 0x54, 0x18}},  // 'e'
-    {{0x08, 0x7E, 0x09, 0x01, 0x02}},  // 'f'
-    {{0x0C, 0x52, 0x52, 0x52, 0x3E}},  // 'g'
-    {{0x7F, 0x08, 0x04, 0x04, 0x78}},  // 'h'
-    {{0x00, 0x44, 0x7D, 0x40, 0x00}},  // 'i'
-    {{0x20, 0x40, 0x44, 0x3D, 0x00}},  // 'j'
-    {{0x7F, 0x10, 0x28, 0x44, 0x00}},  // 'k'
-    {{0x00, 0x41, 0x7F, 0x40, 0x00}},  // 'l'
-    {{0x7C, 0x04, 0x18, 0x04, 0x78}},  // 'm'
-    {{0x7C, 0x08, 0x04, 0x04, 0x78}},  // 'n'
-    {{0x38, 0x44, 0x44, 0x44, 0x38}},  // 'o'
-    {{0x7C, 0x14, 0x14, 0x14, 0x08}},  // 'p'
-    {{0x08, 0x14, 0x14, 0x18, 0x7C}},  // 'q'
-    {{0x7C, 0x08, 0x04, 0x04, 0x08}},  // 'r'
-    {{0x48, 0x54, 0x54, 0x54, 0x20}},  // 's'
-    {{0x04, 0x3F, 0x44, 0x40, 0x20}},  // 't'
-    {{0x3C, 0x40, 0x40, 0x20, 0x7C}},  // 'u'
-    {{0x1C, 0x20, 0x40, 0x20, 0x1C}},  // 'v'
-    {{0x3C, 0x40, 0x30, 0x40, 0x3C}},  // 'w'
-    {{0x44, 0x28, 0x10, 0x28, 0x44}},  // 'x'
-    {{0x0C, 0x50, 0x50, 0x50, 0x3C}},  // 'y'
-    {{0x44, 0x64, 0x54, 0x4C, 0x44}},  // 'z'
-    {{0x00, 0x08, 0x36, 0x41, 0x00}},  // '{'
-    {{0x00, 0x00, 0x7F, 0x00, 0x00}},  // '|'
-    {{0x00, 0x41, 0x36, 0x08, 0x00}},  // '}'
-    {{0x10, 0x08, 0x08, 0x10, 0x08}},  // '~'
+    {{0x00, 0x00, 0x00, 0x00, 0x00}}, {{0x00, 0x00, 0x5F, 0x00, 0x00}},
+    {{0x00, 0x07, 0x00, 0x07, 0x00}}, {{0x14, 0x7F, 0x14, 0x7F, 0x14}},
+    {{0x24, 0x2A, 0x7F, 0x2A, 0x12}}, {{0x23, 0x13, 0x08, 0x64, 0x62}},
+    {{0x36, 0x49, 0x55, 0x22, 0x50}}, {{0x00, 0x05, 0x03, 0x00, 0x00}},
+    {{0x00, 0x1C, 0x22, 0x41, 0x00}}, {{0x00, 0x41, 0x22, 0x1C, 0x00}},
+    {{0x14, 0x08, 0x3E, 0x08, 0x14}}, {{0x08, 0x08, 0x3E, 0x08, 0x08}},
+    {{0x00, 0x50, 0x30, 0x00, 0x00}}, {{0x08, 0x08, 0x08, 0x08, 0x08}},
+    {{0x00, 0x60, 0x60, 0x00, 0x00}}, {{0x20, 0x10, 0x08, 0x04, 0x02}},
+    {{0x3E, 0x51, 0x49, 0x45, 0x3E}}, {{0x00, 0x42, 0x7F, 0x40, 0x00}},
+    {{0x42, 0x61, 0x51, 0x49, 0x46}}, {{0x21, 0x41, 0x45, 0x4B, 0x31}},
+    {{0x18, 0x14, 0x12, 0x7F, 0x10}}, {{0x27, 0x45, 0x45, 0x45, 0x39}},
+    {{0x3C, 0x4A, 0x49, 0x49, 0x30}}, {{0x01, 0x71, 0x09, 0x05, 0x03}},
+    {{0x36, 0x49, 0x49, 0x49, 0x36}}, {{0x06, 0x49, 0x49, 0x29, 0x1E}},
+    {{0x00, 0x36, 0x36, 0x00, 0x00}}, {{0x00, 0x56, 0x36, 0x00, 0x00}},
+    {{0x08, 0x14, 0x22, 0x41, 0x00}}, {{0x14, 0x14, 0x14, 0x14, 0x14}},
+    {{0x00, 0x41, 0x22, 0x14, 0x08}}, {{0x02, 0x01, 0x51, 0x09, 0x06}},
+    {{0x32, 0x49, 0x79, 0x41, 0x3E}}, {{0x7E, 0x11, 0x11, 0x11, 0x7E}},
+    {{0x7F, 0x49, 0x49, 0x49, 0x36}}, {{0x3E, 0x41, 0x41, 0x41, 0x22}},
+    {{0x7F, 0x41, 0x41, 0x22, 0x1C}}, {{0x7F, 0x49, 0x49, 0x49, 0x41}},
+    {{0x7F, 0x09, 0x09, 0x09, 0x01}}, {{0x3E, 0x41, 0x49, 0x49, 0x7A}},
+    {{0x7F, 0x08, 0x08, 0x08, 0x7F}}, {{0x00, 0x41, 0x7F, 0x41, 0x00}},
+    {{0x20, 0x40, 0x41, 0x3F, 0x01}}, {{0x7F, 0x08, 0x14, 0x22, 0x41}},
+    {{0x7F, 0x40, 0x40, 0x40, 0x40}}, {{0x7F, 0x02, 0x0C, 0x02, 0x7F}},
+    {{0x7F, 0x04, 0x08, 0x10, 0x7F}}, {{0x3E, 0x41, 0x41, 0x41, 0x3E}},
+    {{0x7F, 0x09, 0x09, 0x09, 0x06}}, {{0x3E, 0x41, 0x51, 0x21, 0x5E}},
+    {{0x7F, 0x09, 0x19, 0x29, 0x46}}, {{0x46, 0x49, 0x49, 0x49, 0x31}},
+    {{0x01, 0x01, 0x7F, 0x01, 0x01}}, {{0x3F, 0x40, 0x40, 0x40, 0x3F}},
+    {{0x1F, 0x20, 0x40, 0x20, 0x1F}}, {{0x3F, 0x40, 0x38, 0x40, 0x3F}},
+    {{0x63, 0x14, 0x08, 0x14, 0x63}}, {{0x07, 0x08, 0x70, 0x08, 0x07}},
+    {{0x61, 0x51, 0x49, 0x45, 0x43}}, {{0x00, 0x7F, 0x41, 0x41, 0x00}},
+    {{0x02, 0x04, 0x08, 0x10, 0x20}}, {{0x00, 0x41, 0x41, 0x7F, 0x00}},
+    {{0x04, 0x02, 0x01, 0x02, 0x04}}, {{0x40, 0x40, 0x40, 0x40, 0x40}},
+    {{0x00, 0x01, 0x02, 0x04, 0x00}}, {{0x20, 0x54, 0x54, 0x54, 0x78}},
+    {{0x7F, 0x48, 0x44, 0x44, 0x38}}, {{0x38, 0x44, 0x44, 0x44, 0x20}},
+    {{0x38, 0x44, 0x44, 0x48, 0x7F}}, {{0x38, 0x54, 0x54, 0x54, 0x18}},
+    {{0x08, 0x7E, 0x09, 0x01, 0x02}}, {{0x0C, 0x52, 0x52, 0x52, 0x3E}},
+    {{0x7F, 0x08, 0x04, 0x04, 0x78}}, {{0x00, 0x44, 0x7D, 0x40, 0x00}},
+    {{0x20, 0x40, 0x44, 0x3D, 0x00}}, {{0x7F, 0x10, 0x28, 0x44, 0x00}},
+    {{0x00, 0x41, 0x7F, 0x40, 0x00}}, {{0x7C, 0x04, 0x18, 0x04, 0x78}},
+    {{0x7C, 0x08, 0x04, 0x04, 0x78}}, {{0x38, 0x44, 0x44, 0x44, 0x38}},
+    {{0x7C, 0x14, 0x14, 0x14, 0x08}}, {{0x08, 0x14, 0x14, 0x18, 0x7C}},
+    {{0x7C, 0x08, 0x04, 0x04, 0x08}}, {{0x48, 0x54, 0x54, 0x54, 0x20}},
+    {{0x04, 0x3F, 0x44, 0x40, 0x20}}, {{0x3C, 0x40, 0x40, 0x20, 0x7C}},
+    {{0x1C, 0x20, 0x40, 0x20, 0x1C}}, {{0x3C, 0x40, 0x30, 0x40, 0x3C}},
+    {{0x44, 0x28, 0x10, 0x28, 0x44}}, {{0x0C, 0x50, 0x50, 0x50, 0x3C}},
+    {{0x44, 0x64, 0x54, 0x4C, 0x44}}, {{0x00, 0x08, 0x36, 0x41, 0x00}},
+    {{0x00, 0x00, 0x7F, 0x00, 0x00}}, {{0x00, 0x41, 0x36, 0x08, 0x00}},
+    {{0x10, 0x08, 0x08, 0x10, 0x08}},
 }};
 
 }  // namespace detail
@@ -590,14 +486,20 @@ class Dng16724 {
         hal_.Deinit();
     }
 
-    uint16_t Width() const { return width_; }
-    uint16_t Height() const { return height_; }
-    Rotation GetRotation() const { return rotation_; }
-    Hal& GetHal() { return hal_; }
-    const Hal& GetHal() const { return hal_; }
+    static constexpr uint16_t TextWidth(const char* text,
+                                        uint8_t scale = 2U) {
+        if (text == nullptr || scale == 0U) {
+            return 0U;
+        }
+        uint16_t len = 0U;
+        while (text[len] != '\0' && text[len] != '\n') {
+            ++len;
+        }
+        return static_cast<uint16_t>(len * 6U * scale);
+    }
 
+  private:
     void SetRotation(Rotation rotation) {
-        rotation_ = rotation;
         uint8_t madctl = 0x28U;
         switch (rotation) {
             case Rotation::kPortrait0:
@@ -624,237 +526,7 @@ class Dng16724 {
         WriteCommandData(kCmdMadctl, &madctl, 1U);
     }
 
-    void SetBacklight(bool on) { hal_.SetBacklight(on); }
-
-    void SetDisplayOn(bool on) {
-        WriteCommand(on ? kCmdDispOn : kCmdDispOff);
-        hal_.SetBacklight(on);
-    }
-
-    void SetSleep(bool sleep) {
-        if (sleep) {
-            hal_.SetBacklight(false);
-            WriteCommand(kCmdDispOff);
-            WriteCommand(kCmdSleepIn);
-            hal_.DelayMs(5U);
-        } else {
-            WriteCommand(kCmdSleepOut);
-            hal_.DelayMs(120U);
-            WriteCommand(kCmdDispOn);
-            hal_.DelayMs(20U);
-            hal_.SetBacklight(true);
-        }
-    }
-
-    void SetInverted(bool invert) {
-        WriteCommand(invert ? kCmdInvOn : kCmdInvOff);
-    }
-
-    void SetIdleMode(bool idle) {
-        WriteCommand(idle ? kCmdIdleOn : kCmdIdleOff);
-    }
-
-    void Clear(uint16_t color = color::kBlack) {
-        FillRect(0, 0, static_cast<int16_t>(width_),
-                 static_cast<int16_t>(height_), color);
-    }
-
-    void DrawPixel(int16_t x, int16_t y, uint16_t color) {
-        if (x < 0 || y < 0 || x >= static_cast<int16_t>(width_) ||
-            y >= static_cast<int16_t>(height_)) {
-            return;
-        }
-        const uint16_t kUx = static_cast<uint16_t>(x);
-        const uint16_t kUy = static_cast<uint16_t>(y);
-        SetAddrWindow(kUx, kUy, kUx, kUy);
-        BeginData();
-        hal_.WriteRepeat16(color, 1U);
-        EndTransfer();
-    }
-
-    void DrawHLine(int16_t x, int16_t y, int16_t w, uint16_t color) {
-        FillRect(x, y, w, 1, color);
-    }
-
-    void DrawVLine(int16_t x, int16_t y, int16_t h, uint16_t color) {
-        FillRect(x, y, 1, h, color);
-    }
-
-    void FillRect(int16_t x, int16_t y, int16_t w, int16_t h, uint16_t color) {
-        if (w <= 0 || h <= 0) {
-            return;
-        }
-        const int32_t kX0 = std::max<int32_t>(0, x);
-        const int32_t kY0 = std::max<int32_t>(0, y);
-        const int32_t kX1 =
-            std::min<int32_t>(width_, static_cast<int32_t>(x) + w);
-        const int32_t kY1 =
-            std::min<int32_t>(height_, static_cast<int32_t>(y) + h);
-        if (kX0 >= kX1 || kY0 >= kY1) {
-            return;
-        }
-
-        SetAddrWindow(static_cast<uint16_t>(kX0), static_cast<uint16_t>(kY0),
-                      static_cast<uint16_t>(kX1 - 1),
-                      static_cast<uint16_t>(kY1 - 1));
-        const uint32_t kPixels =
-            static_cast<uint32_t>(kX1 - kX0) * static_cast<uint32_t>(kY1 - kY0);
-        BeginData();
-        hal_.WriteRepeat16(color, kPixels);
-        EndTransfer();
-    }
-
-    void DrawRect(int16_t x, int16_t y, int16_t w, int16_t h, uint16_t color,
-                  uint8_t thickness = 1U) {
-        if (w <= 0 || h <= 0 || thickness == 0U) {
-            return;
-        }
-        const int16_t kT = static_cast<int16_t>(thickness);
-        if (kT * 2 >= w || kT * 2 >= h) {
-            FillRect(x, y, w, h, color);
-            return;
-        }
-        FillRect(x, y, w, kT, color);
-        FillRect(x, static_cast<int16_t>(y + h - kT), w, kT, color);
-        FillRect(x, static_cast<int16_t>(y + kT), kT,
-                 static_cast<int16_t>(h - 2 * kT), color);
-        FillRect(static_cast<int16_t>(x + w - kT), static_cast<int16_t>(y + kT),
-                 kT, static_cast<int16_t>(h - 2 * kT), color);
-    }
-
-    void DrawLine(int16_t x0, int16_t y0, int16_t x1, int16_t y1,
-                  uint16_t color, uint8_t thickness = 1U) {
-        if (thickness == 0U) {
-            return;
-        }
-        const int16_t kT = static_cast<int16_t>(thickness);
-        if (y0 == y1) {
-            const int32_t kStartX = std::max<int32_t>(0, std::min(x0, x1));
-            const int32_t kEndX = std::min<int32_t>(
-                static_cast<int32_t>(width_) - 1, std::max(x0, x1));
-            if (kStartX <= kEndX) {
-                FillRect(static_cast<int16_t>(kStartX), y0,
-                         static_cast<int16_t>(kEndX - kStartX + 1), kT, color);
-            }
-            return;
-        }
-        if (x0 == x1) {
-            const int32_t kStartY = std::max<int32_t>(0, std::min(y0, y1));
-            const int32_t kEndY = std::min<int32_t>(
-                static_cast<int32_t>(height_) - 1, std::max(y0, y1));
-            if (kStartY <= kEndY) {
-                FillRect(x0, static_cast<int16_t>(kStartY), kT,
-                         static_cast<int16_t>(kEndY - kStartY + 1), color);
-            }
-            return;
-        }
-
-        int32_t dx = (x1 > x0) ? (x1 - x0) : (x0 - x1);
-        const int32_t kSx = (x0 < x1) ? 1 : -1;
-        int32_t dy = (y1 > y0) ? -(y1 - y0) : -(y0 - y1);
-        const int32_t kSy = (y0 < y1) ? 1 : -1;
-        int32_t err = dx + dy;
-
-        while (true) {
-            if (thickness == 1U) {
-                DrawPixel(x0, y0, color);
-            } else {
-                FillRect(x0, y0, kT, kT, color);
-            }
-            if (x0 == x1 && y0 == y1) {
-                break;
-            }
-            const int32_t kE2 = 2 * err;
-            if (kE2 >= dy) {
-                err += dy;
-                x0 = static_cast<int16_t>(x0 + kSx);
-            }
-            if (kE2 <= dx) {
-                err += dx;
-                y0 = static_cast<int16_t>(y0 + kSy);
-            }
-        }
-    }
-
-    void DrawCircle(int16_t cx, int16_t cy, int16_t r, uint16_t color) {
-        if (r < 0) {
-            return;
-        }
-        if (r == 0) {
-            DrawPixel(cx, cy, color);
-            return;
-        }
-        int32_t x = r;
-        int32_t y = 0;
-        int32_t err = 1 - x;
-
-        while (x >= y) {
-            DrawPixel(static_cast<int16_t>(cx + x),
-                      static_cast<int16_t>(cy + y), color);
-            DrawPixel(static_cast<int16_t>(cx + y),
-                      static_cast<int16_t>(cy + x), color);
-            DrawPixel(static_cast<int16_t>(cx - y),
-                      static_cast<int16_t>(cy + x), color);
-            DrawPixel(static_cast<int16_t>(cx - x),
-                      static_cast<int16_t>(cy + y), color);
-            DrawPixel(static_cast<int16_t>(cx - x),
-                      static_cast<int16_t>(cy - y), color);
-            DrawPixel(static_cast<int16_t>(cx - y),
-                      static_cast<int16_t>(cy - x), color);
-            DrawPixel(static_cast<int16_t>(cx + y),
-                      static_cast<int16_t>(cy - x), color);
-            DrawPixel(static_cast<int16_t>(cx + x),
-                      static_cast<int16_t>(cy - y), color);
-            ++y;
-            if (err < 0) {
-                err += 2 * y + 1;
-            } else {
-                --x;
-                err += 2 * (y - x) + 1;
-            }
-        }
-    }
-
-    void FillCircle(int16_t cx, int16_t cy, int16_t r, uint16_t color) {
-        if (r < 0) {
-            return;
-        }
-        if (r == 0) {
-            DrawPixel(cx, cy, color);
-            return;
-        }
-        DrawHLine(static_cast<int16_t>(cx - r), cy,
-                  static_cast<int16_t>(2 * r + 1), color);
-
-        int32_t x = r;
-        int32_t y = 0;
-        int32_t err = 1 - x;
-
-        while (x > y) {
-            ++y;
-            if (err < 0) {
-                err += 2 * y + 1;
-            } else {
-                if (x >= y) {
-                    const int16_t kW = static_cast<int16_t>(2 * (y - 1) + 1);
-                    DrawHLine(static_cast<int16_t>(cx - (y - 1)),
-                              static_cast<int16_t>(cy + x), kW, color);
-                    DrawHLine(static_cast<int16_t>(cx - (y - 1)),
-                              static_cast<int16_t>(cy - x), kW, color);
-                }
-                --x;
-                err += 2 * (y - x) + 1;
-            }
-            if (x >= y) {
-                const int16_t kW = static_cast<int16_t>(2 * x + 1);
-                DrawHLine(static_cast<int16_t>(cx - x),
-                          static_cast<int16_t>(cy + y), kW, color);
-                DrawHLine(static_cast<int16_t>(cx - x),
-                          static_cast<int16_t>(cy - y), kW, color);
-            }
-        }
-    }
-
+  public:
     void Flush() {
         if (!async_transfer_) {
             return;
@@ -903,6 +575,7 @@ class Dng16724 {
         }
     }
 
+  private:
     void DrawBitmap(int16_t x, int16_t y, int16_t w, int16_t h,
                     const uint16_t* rgb565) {
         Flush();
@@ -942,170 +615,18 @@ class Dng16724 {
         EndTransfer();
     }
 
-    void DrawChar(int16_t x, int16_t y, char ch, uint16_t fg,
-                  uint16_t bg = color::kBlack, uint8_t scale = 2U) {
-        if (scale == 0U) {
-            return;
-        }
-        const int16_t kCharW = static_cast<int16_t>(6 * scale);
-        const int16_t kCharH = static_cast<int16_t>(7 * scale);
-        if (x + kCharW <= 0 || y + kCharH <= 0 ||
-            x >= static_cast<int16_t>(width_) ||
-            y >= static_cast<int16_t>(height_)) {
-            return;
-        }
-
-        const uint8_t kCode = static_cast<uint8_t>(ch);
-        const uint8_t kIdx = (kCode >= 0x20U && kCode <= 0x7EU)
-                                 ? static_cast<uint8_t>(kCode - 0x20U)
-                                 : static_cast<uint8_t>('?' - 0x20U);
-        const auto& kGlyph = detail::kFont5x7[kIdx];
-
-        // Fast single-transaction scanline stream for unclipped scale 1..4.
-        if (scale <= kMaxFastTextScale && x >= 0 && y >= 0 &&
-            x + kCharW <= static_cast<int16_t>(width_) &&
-            y + kCharH <= static_cast<int16_t>(height_)) {
-            SetAddrWindow(static_cast<uint16_t>(x), static_cast<uint16_t>(y),
-                          static_cast<uint16_t>(x + kCharW - 1),
-                          static_cast<uint16_t>(y + kCharH - 1));
-
-            std::array<uint16_t, 6U * kMaxFastTextScale> row_buf{};
-            BeginData();
-            for (uint8_t row = 0; row < 7U; ++row) {
-                size_t pos = 0U;
-                for (uint8_t col = 0; col < 5U; ++col) {
-                    const uint16_t kPx =
-                        ((kGlyph[col] >> row) & 0x01U) != 0U ? fg : bg;
-                    for (uint8_t sx = 0; sx < scale; ++sx) {
-                        row_buf[pos++] = kPx;
-                    }
-                }
-                for (uint8_t sx = 0; sx < scale; ++sx) {
-                    row_buf[pos++] = bg;
-                }
-                for (uint8_t sy = 0; sy < scale; ++sy) {
-                    hal_.WritePixels16(row_buf.data(),
-                                       static_cast<uint32_t>(kCharW));
-                }
-            }
-            EndTransfer();
-            return;
-        }
-
-        // Clipped or large-scale fallback.
-        const int16_t kS = static_cast<int16_t>(scale);
-        for (uint8_t col = 0; col < 5U; ++col) {
-            const uint8_t kBits = kGlyph[col];
-            for (uint8_t row = 0; row < 7U; ++row) {
-                const uint16_t kPx = ((kBits >> row) & 0x01U) != 0U ? fg : bg;
-                FillRect(static_cast<int16_t>(x + col * kS),
-                         static_cast<int16_t>(y + row * kS), kS, kS, kPx);
-            }
-        }
-        FillRect(static_cast<int16_t>(x + 5 * kS), y, kS, kCharH, bg);
-    }
-
-    void DrawText(int16_t x, int16_t y, const char* text, uint16_t fg,
-                  uint16_t bg = color::kBlack, uint8_t scale = 2U) {
-        if (text == nullptr || scale == 0U) {
-            return;
-        }
-        const int16_t kStepX = static_cast<int16_t>(6 * scale);
-        const int16_t kStepY = static_cast<int16_t>(8 * scale);
-        int16_t cursor_x = x;
-        int16_t cursor_y = y;
-
-        while (*text != '\0') {
-            if (*text == '\n') {
-                cursor_x = x;
-                cursor_y = static_cast<int16_t>(cursor_y + kStepY);
-                ++text;
-                continue;
-            }
-            if (cursor_x < static_cast<int16_t>(width_) &&
-                cursor_y < static_cast<int16_t>(height_)) {
-                DrawChar(cursor_x, cursor_y, *text, fg, bg, scale);
-            }
-            cursor_x = static_cast<int16_t>(cursor_x + kStepX);
-            ++text;
-        }
-    }
-
-    __attribute__((format(printf, 7, 8))) void DrawTextf(int16_t x, int16_t y,
-                                                         uint16_t fg,
-                                                         uint16_t bg,
-                                                         uint8_t scale,
-                                                         const char* fmt, ...) {
-        if (fmt == nullptr) {
-            return;
-        }
-        std::array<char, 96> buf{};
-        va_list args;
-        va_start(args, fmt);
-        std::vsnprintf(buf.data(), buf.size(), fmt, args);
-        va_end(args);
-        DrawText(x, y, buf.data(), fg, bg, scale);
-    }
-
-    void DrawProgressBar(int16_t x, int16_t y, int16_t w, int16_t h,
-                         uint8_t percent, uint16_t fg,
-                         uint16_t bg = color::kDarkGray,
-                         uint16_t border = color::kWhite) {
-        if (w <= 4 || h <= 4) {
-            return;
-        }
-        if (percent > 100U) {
-            percent = 100U;
-        }
-        DrawRect(x, y, w, h, border, 1U);
-        const int16_t kInnerW = static_cast<int16_t>(w - 2);
-        const int16_t kInnerH = static_cast<int16_t>(h - 2);
-        const int16_t kFillW = static_cast<int16_t>(
-            (static_cast<int32_t>(kInnerW) * percent) / 100);
-        if (kFillW > 0) {
-            FillRect(static_cast<int16_t>(x + 1), static_cast<int16_t>(y + 1),
-                     kFillW, kInnerH, fg);
-        }
-        if (kFillW < kInnerW) {
-            FillRect(static_cast<int16_t>(x + 1 + kFillW),
-                     static_cast<int16_t>(y + 1),
-                     static_cast<int16_t>(kInnerW - kFillW), kInnerH, bg);
-        }
-    }
-
-    static constexpr uint16_t TextWidth(const char* text, uint8_t scale = 2U) {
-        if (text == nullptr || scale == 0U) {
-            return 0U;
-        }
-        uint16_t len = 0U;
-        while (text[len] != '\0' && text[len] != '\n') {
-            ++len;
-        }
-        return static_cast<uint16_t>(len * 6U * scale);
-    }
-
-  private:
-    static constexpr uint8_t kMaxFastTextScale = 4U;
-
     // ILI9341 Command Set
     static constexpr uint8_t kCmdSwReset = 0x01U;
-    static constexpr uint8_t kCmdSleepIn = 0x10U;
     static constexpr uint8_t kCmdSleepOut = 0x11U;
-    static constexpr uint8_t kCmdInvOff = 0x20U;
-    static constexpr uint8_t kCmdInvOn = 0x21U;
-    static constexpr uint8_t kCmdDispOff = 0x28U;
     static constexpr uint8_t kCmdDispOn = 0x29U;
     static constexpr uint8_t kCmdCaset = 0x2AU;
     static constexpr uint8_t kCmdPaset = 0x2BU;
     static constexpr uint8_t kCmdRamWr = 0x2CU;
     static constexpr uint8_t kCmdMadctl = 0x36U;
-    static constexpr uint8_t kCmdIdleOff = 0x38U;
-    static constexpr uint8_t kCmdIdleOn = 0x39U;
 
     Hal hal_{};
     uint16_t width_ = kNativeHeight;
     uint16_t height_ = kNativeWidth;
-    Rotation rotation_ = Rotation::kLandscape90;
     bool async_transfer_ = false;
 
     void BeginCommand() {
