@@ -503,6 +503,55 @@ void TestGravityRecoveryAfterClampAndDrift() {
     assert(Near(tracker.VelocityMps().y, 0.0F, 1e-4F));
 }
 
+void TestGyroFallDetector() {
+    bhl::FallDetector detector;
+
+    // Normal gentle tilt steering (<= 100 deg/s) should not trigger a fall.
+    for (int i = 0; i < 100; ++i) {
+        assert(!detector.Update({60.0F, -45.0F, 10.0F}, 0.01F));
+    }
+
+    // Rapid speed followed by slow deceleration (> 180 ms) must not trigger.
+    assert(!detector.Update({200.0F, 0.0F, 0.0F}, 0.01F));
+    for (int i = 0; i < 25; ++i) {
+        assert(!detector.Update({50.0F, 0.0F, 0.0F}, 0.01F));
+    }
+    for (int i = 0; i < 10; ++i) {
+        assert(!detector.Update({5.0F, 0.0F, 0.0F}, 0.01F));
+    }
+
+    // Continuous back-and-forth shake (single 10 ms zero-crossing) must not
+    // trigger because stop is not held for min_stop_hold_s.
+    assert(!detector.Update({220.0F, 0.0F, 0.0F}, 0.01F));
+    assert(!detector.Update({0.0F, 0.0F, 0.0F}, 0.01F));
+    assert(!detector.Update({-220.0F, 0.0F, 0.0F}, 0.01F));
+
+    // Rapid speed increase followed by an almost instantaneous stop triggers.
+    detector.Reset();
+    assert(!detector.Update({20.0F, 0.0F, 0.0F}, 0.01F));
+    assert(!detector.Update({190.0F, 50.0F, 0.0F}, 0.01F));
+    assert(!detector.Update({10.0F, 0.0F, 0.0F}, 0.01F));
+    assert(!detector.Update({8.0F, 0.0F, 0.0F}, 0.01F));
+    assert(!detector.Update({5.0F, 0.0F, 0.0F}, 0.01F));
+    assert(detector.Update({4.0F, 0.0F, 0.0F}, 0.01F));
+
+    // Another rapid stop during cooldown must not re-trigger.
+    assert(!detector.Update({250.0F, 0.0F, 0.0F}, 0.01F));
+    for (int i = 0; i < 10; ++i) {
+        assert(!detector.Update({0.0F, 0.0F, 0.0F}, 0.01F));
+    }
+
+    // After cooldown expires, another rapid movement + stop triggers again.
+    for (int i = 0; i < 260; ++i) {
+        assert(!detector.Update({0.0F, 0.0F, 0.0F}, 0.01F));
+    }
+    assert(!detector.Update({0.0F, 210.0F, 0.0F}, 0.01F));
+    for (int i = 0; i < 3; ++i) {
+        assert(!detector.Update({5.0F, 0.0F, 0.0F}, 0.01F));
+    }
+    assert(detector.Update({5.0F, 0.0F, 0.0F}, 0.01F));
+}
+
 }  // namespace
 
 int main() {
@@ -513,6 +562,7 @@ int main() {
     TestSmoothSlowTiltDrive();
     TestStartupRelative2DTiltAndDecoupledSideways();
     TestGravityRecoveryAfterClampAndDrift();
+    TestGyroFallDetector();
     std::printf("mpu6050_driver_test: all tests passed!\n");
     return 0;
 }

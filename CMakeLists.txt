@@ -65,6 +65,7 @@ target_link_libraries(bhl
         hardware_spi
         hardware_i2c
         hardware_gpio
+        hardware_adc
         hardware_dma
         hardware_pio
         hardware_interp

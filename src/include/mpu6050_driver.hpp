@@ -1121,6 +1121,90 @@ class GyroOrientationTracker {
     }
 };
 
+struct FallConfig {
+    float peak_speed_dps = 160.0F;  // Rapid gyro movement threshold (deg/s)
+    float fast_decay_dps = 80.0F;   // Speed still considered fast (deg/s)
+    float stop_speed_dps = 30.0F;   // Speed considered stopped (deg/s)
+    float max_stop_transition_s = 0.18F;  // Max time from fast to stopped
+    float min_stop_hold_s = 0.04F;        // Must remain stopped briefly
+    float cooldown_s = 2.50F;
+
+    static constexpr FallConfig Default() { return FallConfig{}; }
+};
+
+// Rotation-invariant fall detector using gyroscope angular speed: triggers on
+// a rapid increase in movement speed followed by an almost instantaneous stop.
+class FallDetector {
+  public:
+    explicit FallDetector(const FallConfig& config = FallConfig::Default())
+        : config_(config) {}
+
+    void Reset() {
+        saw_peak_ = false;
+        time_since_fast_s_ = 0.0F;
+        stop_hold_s_ = 0.0F;
+        cooldown_s_ = 0.0F;
+    }
+
+    bool Update(const Vec3f& gyro_dps, float dt_s) {
+        const float kDt = std::clamp(dt_s, 0.0005F, 0.1F);
+        if (cooldown_s_ > 0.0F) {
+            cooldown_s_ = std::max(0.0F, cooldown_s_ - kDt);
+            saw_peak_ = false;
+            time_since_fast_s_ = 0.0F;
+            stop_hold_s_ = 0.0F;
+            return false;
+        }
+
+        const float kSpeedDps = gyro_dps.Norm();
+        if (kSpeedDps >= config_.peak_speed_dps) {
+            saw_peak_ = true;
+            time_since_fast_s_ = 0.0F;
+            stop_hold_s_ = 0.0F;
+            return false;
+        }
+
+        if (!saw_peak_) {
+            return false;
+        }
+
+        if (kSpeedDps >= config_.fast_decay_dps) {
+            time_since_fast_s_ = 0.0F;
+            stop_hold_s_ = 0.0F;
+            return false;
+        }
+
+        if (kSpeedDps <= config_.stop_speed_dps) {
+            stop_hold_s_ += kDt;
+            if (stop_hold_s_ >= config_.min_stop_hold_s) {
+                saw_peak_ = false;
+                time_since_fast_s_ = 0.0F;
+                stop_hold_s_ = 0.0F;
+                cooldown_s_ = config_.cooldown_s;
+                return true;
+            }
+            return false;
+        }
+
+        stop_hold_s_ = 0.0F;
+        time_since_fast_s_ += kDt;
+        if (time_since_fast_s_ > config_.max_stop_transition_s) {
+            saw_peak_ = false;
+            time_since_fast_s_ = 0.0F;
+        }
+        return false;
+    }
+
+    const FallConfig& Config() const { return config_; }
+
+  private:
+    FallConfig config_{};
+    bool saw_peak_ = false;
+    float time_since_fast_s_ = 0.0F;
+    float stop_hold_s_ = 0.0F;
+    float cooldown_s_ = 0.0F;
+};
+
 #if BHL_MPU6050_HAS_PICO_SDK
 using Mpu6050GyroDriver = Mpu6050Gyro<PicoI2cHal>;
 using Mpu6050GyroOrientation = GyroOrientationTracker<PicoI2cHal>;

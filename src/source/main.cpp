@@ -7,6 +7,8 @@
 #include <cstdlib>
 
 #include "display_driver.hpp"
+#include "hardware/adc.h"
+#include "hardware/gpio.h"
 #include "lora.hpp"
 #include "mpu6050_driver.hpp"
 #include "pico/cyw43_arch.h"
@@ -17,7 +19,19 @@
 
 namespace {
 
-constexpr bool kEnableLora = false;
+constexpr bool kEnableLora = true;
+
+constexpr uint8_t kSosButtonPin = 0U;  // GP0 (SW1 to GND, active-low)
+constexpr uint32_t kButtonDebounceUs = 30'000U;
+constexpr uint8_t kGasAdcPin = 27U;   // GP27 (ADC1, MQ-2 AO)
+constexpr uint8_t kGasAdcInput = 1U;  // RP2040 ADC1
+// Set false to restore real hazard threshold (1000 ppm enter / 850 ppm exit).
+constexpr bool kGasTestTriggerOnNormal = true;
+constexpr int kGasDangerEnterPpm = kGasTestTriggerOnNormal ? 0 : 1000;
+constexpr int kGasDangerExitPpm = kGasTestTriggerOnNormal ? -1 : 850;
+constexpr uint32_t kGasSamplePeriodUs = 50'000U;
+constexpr uint32_t kGasRepeatPeriodUs = 5'000'000U;
+constexpr uint8_t kGasConfirmSamples = 3U;
 
 struct I2cCandidate {
     i2c_inst_t* bus;
@@ -118,6 +132,12 @@ class Map2DHud {
     static constexpr int16_t kInfoW = 116;
     static constexpr int16_t kInfoH = 15;
 
+    static constexpr int16_t kAlertX = 40;
+    static constexpr int16_t kAlertY = 38;
+    static constexpr int16_t kAlertW = 240;
+    static constexpr int16_t kAlertH = 30;
+    static constexpr uint64_t kDangerAlertDurationUs = 10'000'000ULL;
+
     static constexpr size_t kMaxTrailPoints = 4096U;
     static constexpr size_t kTrailWordsPerRow =
         static_cast<size_t>(kScreenW) / 32U;
@@ -166,14 +186,32 @@ class Map2DHud {
         tft.Flush();
     }
 
+    void ShowDangerAlert(bhl::Display& tft, const char* text, uint64_t now_us) {
+        std::snprintf(danger_text_.data(), danger_text_.size(), "%s",
+                      (text != nullptr) ? text : "");
+        danger_active_ = (danger_text_[0] != '\0');
+        danger_expires_us_ = now_us + kDangerAlertDurationUs;
+        danger_dirty_ = false;
+        rendered_danger_active_ = danger_active_;
+        RenderRectRegion(tft, kAlertX, kAlertY, kAlertW, kAlertH, last_env_,
+                         last_pos_, last_zone_, last_extent_);
+        tft.Flush();
+    }
+
     template <typename ImuStepFn>
     void Render(bhl::Display& tft, const EnvMetrics& env,
                 const bhl::Vec2f& pos_m, bhl::TiltZone zone, float extent_m,
-                float /*dt_s*/, ImuStepFn&& imu_step) {
+                float /*dt_s*/, uint64_t now_us, ImuStepFn&& imu_step) {
         last_env_ = env;
         last_pos_ = pos_m;
         last_zone_ = zone;
         last_extent_ = extent_m;
+
+        if (danger_active_ && now_us >= danger_expires_us_) {
+            danger_active_ = false;
+            danger_text_[0] = '\0';
+            danger_dirty_ = true;
+        }
 
         // Hysteresis step-out zoom: stays locked at constant scale for 60 FPS
         // dirty-rect rendering and only zooms out when approaching screen
@@ -210,7 +248,11 @@ class Map2DHud {
             ((kDotSxFp >> 2) != (rendered_dot_sx_fp_ >> 2)) ||
             ((kDotSyFp >> 2) != (rendered_dot_sy_fp_ >> 2)) ||
             (kDotR != rendered_dot_r_) || (kDotColor != rendered_dot_color_);
-        if (!kPosMoved && !kAddedTrail && kDistDm == rendered_dist_dm_) {
+        const bool kGasChanged = (env.gas_ppm != rendered_gas_ppm_);
+        const bool kDangerChanged =
+            (danger_active_ != rendered_danger_active_) || danger_dirty_;
+        if (!kPosMoved && !kAddedTrail && kDistDm == rendered_dist_dm_ &&
+            !kGasChanged && !kDangerChanged) {
             return;
         }
 
@@ -270,14 +312,15 @@ class Map2DHud {
         const uint8_t kOverlapMask =
             ComputeTopHudOverlapMask(dot_sx_f, dot_sy_f, kDotR);
         const uint8_t kToggledMask = kOverlapMask ^ rendered_hud_overlap_mask_;
-        if (kToggledMask != 0U) {
+        if (kToggledMask != 0U || kGasChanged) {
             if ((kToggledMask & 0x01U) != 0U) {
                 RenderRectRegion(tft, kStatusX, kBarY, kStatusW, kBarH, env,
                                  pos_m, zone, extent_m);
             }
             for (size_t i = 0U; i < 5U; ++i) {
-                if ((kToggledMask & static_cast<uint8_t>(1U << (i + 1U))) !=
-                    0U) {
+                const bool kForceGas = (i == 4U) && kGasChanged;
+                if (kForceGas || (kToggledMask &
+                                  static_cast<uint8_t>(1U << (i + 1U))) != 0U) {
                     const int16_t kX = static_cast<int16_t>(
                         kEnvStartX +
                         static_cast<int16_t>(i) * (kEnvColW + kEnvColGap));
@@ -307,11 +350,19 @@ class Map2DHud {
         }
         rendered_info_overlap_ = kInfoOverlap;
 
+        if (kDangerChanged) {
+            RenderRectRegion(tft, kAlertX, kAlertY, kAlertW, kAlertH, env,
+                             pos_m, zone, extent_m);
+            rendered_danger_active_ = danger_active_;
+            danger_dirty_ = false;
+        }
+
         rendered_dot_sx_fp_ = kDotSxFp;
         rendered_dot_sy_fp_ = kDotSyFp;
         rendered_dot_r_ = kDotR;
         rendered_dot_color_ = kDotColor;
         rendered_dist_dm_ = kDistDm;
+        rendered_gas_ppm_ = env.gas_ppm;
         tft.Flush();
     }
 
@@ -360,6 +411,11 @@ class Map2DHud {
     uint16_t status_color_ = bhl::color::kYellow;
     std::array<char, 32> lora_text_{};
     uint16_t lora_color_ = bhl::color::kYellow;
+    std::array<char, 32> danger_text_{};
+    bool danger_active_ = false;
+    bool rendered_danger_active_ = false;
+    bool danger_dirty_ = false;
+    uint64_t danger_expires_us_ = 0ULL;
 
     EnvMetrics last_env_{};
     bhl::Vec2f last_pos_{};
@@ -373,6 +429,7 @@ class Map2DHud {
     int16_t rendered_dot_r_ = 5;
     uint16_t rendered_dot_color_ = bhl::color::kCyan;
     int32_t rendered_dist_dm_ = 0;
+    int rendered_gas_ppm_ = -1;
     uint8_t rendered_hud_overlap_mask_ = 0U;
     bool rendered_lora_overlap_ = false;
     bool rendered_info_overlap_ = false;
@@ -540,6 +597,7 @@ class Map2DHud {
         rendered_dot_color_ = ComputeDotColor();
         rendered_dist_dm_ = static_cast<int32_t>(
             std::lround(std::hypot(pos_m.x, pos_m.y) * 10.0F));
+        rendered_gas_ppm_ = env.gas_ppm;
         rendered_hud_overlap_mask_ =
             ComputeTopHudOverlapMask(dot_sx_f, dot_sy_f, rendered_dot_r_);
         rendered_lora_overlap_ = RectOverlapsCircle(
@@ -548,6 +606,8 @@ class Map2DHud {
         rendered_info_overlap_ = RectOverlapsCircle(
             kInfoX, kInfoY, kInfoW, kInfoH, dot_sx_f, dot_sy_f,
             static_cast<float>(rendered_dot_r_ + 7));
+        rendered_danger_active_ = danger_active_;
+        danger_dirty_ = false;
     }
 
     static uint16_t ComputeDotColor() { return bhl::color::kCyan; }
@@ -1050,7 +1110,8 @@ class Map2DHud {
     static void DrawGlassBoxRect(int16_t rx, int16_t ry, int16_t rw, int16_t rh,
                                  uint16_t* buf, int16_t x, int16_t y, int16_t w,
                                  int16_t h, uint8_t fill_alpha,
-                                 uint16_t border_color, uint8_t border_alpha) {
+                                 uint16_t border_color, uint8_t border_alpha,
+                                 uint16_t fill_color = bhl::color::kBlack) {
         const int16_t kY0 = std::max<int16_t>(ry, y);
         const int16_t kY1 = std::min<int16_t>(static_cast<int16_t>(ry + rh),
                                               static_cast<int16_t>(y + h));
@@ -1069,8 +1130,8 @@ class Map2DHud {
                     row[px - rx] =
                         BlendRgb565(row[px - rx], border_color, border_alpha);
                 } else if (fill_alpha > 0U) {
-                    row[px - rx] = BlendRgb565(row[px - rx], bhl::color::kBlack,
-                                               fill_alpha);
+                    row[px - rx] =
+                        BlendRgb565(row[px - rx], fill_color, fill_alpha);
                 }
             }
         }
@@ -1079,8 +1140,15 @@ class Map2DHud {
     static void DrawAlphaCharRect(int16_t rx, int16_t ry, int16_t rw,
                                   int16_t rh, uint16_t* buf, int16_t x,
                                   int16_t y, char ch, uint16_t fg,
-                                  uint8_t text_alpha, uint8_t shadow_alpha) {
-        if (y + 8 <= ry || y >= ry + rh || x + 6 <= rx || x >= rx + rw) {
+                                  uint8_t text_alpha, uint8_t shadow_alpha,
+                                  uint8_t scale = 1U) {
+        if (scale == 0U) {
+            return;
+        }
+        const int16_t kCharW = static_cast<int16_t>(6 * scale);
+        const int16_t kCharH = static_cast<int16_t>(7 * scale);
+        if (y + kCharH + 1 <= ry || y >= ry + rh || x + kCharW + 1 <= rx ||
+            x >= rx + rw) {
             return;
         }
         const uint8_t kCode = static_cast<uint8_t>(ch);
@@ -1089,22 +1157,45 @@ class Map2DHud {
                                  : static_cast<uint8_t>('?' - 0x20U);
         const auto& kGlyph = bhl::detail::kFont5x7[kIdx];
 
+        if (shadow_alpha > 0U) {
+            for (uint8_t col = 0U; col < 5U; ++col) {
+                const uint8_t kBits = kGlyph[col];
+                const int16_t kBaseX = static_cast<int16_t>(x + col * scale);
+                for (uint8_t row = 0U; row < 7U; ++row) {
+                    if (((kBits >> row) & 0x01U) == 0U) {
+                        continue;
+                    }
+                    const int16_t kBaseY =
+                        static_cast<int16_t>(y + row * scale);
+                    for (uint8_t sy = 0U; sy < scale; ++sy) {
+                        for (uint8_t sx = 0U; sx < scale; ++sx) {
+                            PlotRectPixelAlpha(
+                                rx, ry, rw, rh, buf,
+                                static_cast<int16_t>(kBaseX + sx + 1),
+                                static_cast<int16_t>(kBaseY + sy + 1),
+                                bhl::color::kBlack, shadow_alpha);
+                        }
+                    }
+                }
+            }
+        }
+
         for (uint8_t col = 0U; col < 5U; ++col) {
             const uint8_t kBits = kGlyph[col];
-            const int16_t kPx = static_cast<int16_t>(x + col);
+            const int16_t kBaseX = static_cast<int16_t>(x + col * scale);
             for (uint8_t row = 0U; row < 7U; ++row) {
                 if (((kBits >> row) & 0x01U) == 0U) {
                     continue;
                 }
-                const int16_t kPy = static_cast<int16_t>(y + row);
-                if (shadow_alpha > 0U) {
-                    PlotRectPixelAlpha(rx, ry, rw, rh, buf,
-                                       static_cast<int16_t>(kPx + 1),
-                                       static_cast<int16_t>(kPy + 1),
-                                       bhl::color::kBlack, shadow_alpha);
+                const int16_t kBaseY = static_cast<int16_t>(y + row * scale);
+                for (uint8_t sy = 0U; sy < scale; ++sy) {
+                    for (uint8_t sx = 0U; sx < scale; ++sx) {
+                        PlotRectPixelAlpha(rx, ry, rw, rh, buf,
+                                           static_cast<int16_t>(kBaseX + sx),
+                                           static_cast<int16_t>(kBaseY + sy),
+                                           fg, text_alpha);
+                    }
                 }
-                PlotRectPixelAlpha(rx, ry, rw, rh, buf, kPx, kPy, fg,
-                                   text_alpha);
             }
         }
     }
@@ -1112,30 +1203,31 @@ class Map2DHud {
     static void DrawAlphaTextRect(int16_t rx, int16_t ry, int16_t rw,
                                   int16_t rh, uint16_t* buf, int16_t x,
                                   int16_t y, const char* text, uint16_t fg,
-                                  uint8_t text_alpha, uint8_t shadow_alpha) {
-        if (text == nullptr || y + 8 <= ry || y >= ry + rh) {
+                                  uint8_t text_alpha, uint8_t shadow_alpha,
+                                  uint8_t scale = 1U) {
+        if (text == nullptr || scale == 0U ||
+            y + static_cast<int16_t>(7 * scale) + 1 <= ry || y >= ry + rh) {
             return;
         }
+        const int16_t kStepX = static_cast<int16_t>(6 * scale);
         int16_t cx = x;
         while (*text != '\0') {
             DrawAlphaCharRect(rx, ry, rw, rh, buf, cx, y, *text, fg, text_alpha,
-                              shadow_alpha);
-            cx = static_cast<int16_t>(cx + 6);
+                              shadow_alpha, scale);
+            cx = static_cast<int16_t>(cx + kStepX);
             ++text;
         }
     }
 
-    static void DrawCenteredAlphaTextRect(int16_t rx, int16_t ry, int16_t rw,
-                                          int16_t rh, uint16_t* buf,
-                                          int16_t box_x, int16_t box_w,
-                                          int16_t y, const char* text,
-                                          uint16_t fg, uint8_t text_alpha,
-                                          uint8_t shadow_alpha) {
+    static void DrawCenteredAlphaTextRect(
+        int16_t rx, int16_t ry, int16_t rw, int16_t rh, uint16_t* buf,
+        int16_t box_x, int16_t box_w, int16_t y, const char* text, uint16_t fg,
+        uint8_t text_alpha, uint8_t shadow_alpha, uint8_t scale = 1U) {
         const int16_t kTw =
-            static_cast<int16_t>(bhl::Display::TextWidth(text, 1U));
+            static_cast<int16_t>(bhl::Display::TextWidth(text, scale));
         const int16_t kX = static_cast<int16_t>(box_x + ((box_w - kTw) / 2));
         DrawAlphaTextRect(rx, ry, rw, rh, buf, kX, y, text, fg, text_alpha,
-                          shadow_alpha);
+                          shadow_alpha, scale);
     }
 
     static void DrawHudWidgetRect(int16_t rx, int16_t ry, int16_t rw,
@@ -1210,9 +1302,17 @@ class Map2DHud {
                 const int16_t kX = static_cast<int16_t>(
                     kEnvStartX +
                     static_cast<int16_t>(i) * (kEnvColW + kEnvColGap));
+                uint16_t col = kColors[i];
+                if (i == 4U) {
+                    if (env.gas_ppm >= kGasDangerEnterPpm) {
+                        col = bhl::color::kRed;
+                    } else if (env.gas_ppm >= 600) {
+                        col = bhl::color::kYellow;
+                    }
+                }
                 DrawHudWidgetRect(rx, ry, rw, rh, buf, kX, kBarY, kEnvColW,
-                                  kBarH, kLabels[i], text_buf.data(),
-                                  kColors[i], dot_sx, dot_sy, dot_r);
+                                  kBarH, kLabels[i], text_buf.data(), col,
+                                  dot_sx, dot_sy, dot_r);
             }
         }
 
@@ -1261,6 +1361,22 @@ class Map2DHud {
                                       static_cast<int16_t>(kInfoY + 4),
                                       info_buf.data(), bhl::color::kCyan,
                                       kTextAlpha, kShadowAlpha);
+        }
+
+        if (danger_active_ && ry + rh > kAlertY && ry < kAlertY + kAlertH &&
+            rx + rw > kAlertX && rx < kAlertX + kAlertW) {
+            DrawGlassBoxRect(rx, ry, rw, rh, buf, kAlertX, kAlertY, kAlertW,
+                             kAlertH, 205U, bhl::color::kRed, 245U,
+                             bhl::color::Rgb565(100, 0, 0));
+            DrawGlassBoxRect(
+                rx, ry, rw, rh, buf, static_cast<int16_t>(kAlertX + 1),
+                static_cast<int16_t>(kAlertY + 1),
+                static_cast<int16_t>(kAlertW - 2),
+                static_cast<int16_t>(kAlertH - 2), 0U, bhl::color::kRed, 210U);
+            DrawCenteredAlphaTextRect(rx, ry, rw, rh, buf, kAlertX, kAlertW,
+                                      static_cast<int16_t>(kAlertY + 8),
+                                      danger_text_.data(), bhl::color::kWhite,
+                                      255U, 200U, 2U);
         }
     }
 };
@@ -1363,6 +1479,20 @@ void EmitSearchingDiag(const char* default_err) {
     std::fflush(stdout);
 }
 
+const char* SignalTypeShortName(bhl::SignalType type) {
+    switch (type) {
+        case bhl::SignalType::kSosManual:
+            return "MANUAL";
+        case bhl::SignalType::kSosKinetic:
+            return "KINETIC";
+        case bhl::SignalType::kSosGas:
+            return "GAS";
+        case bhl::SignalType::kUnknown:
+        default:
+            return "UNKNOWN";
+    }
+}
+
 const char* LoraInitStatusToString(bhl::LoRa::InitStatus status) {
     switch (status) {
         case bhl::LoRa::InitStatus::kOk:
@@ -1403,6 +1533,9 @@ class LoraLink {
     static constexpr uint32_t kInitRetryMinMs = 2000U;
     static constexpr uint32_t kInitRetryMaxMs = 10000U;
     static constexpr uint32_t kTxTimeoutMs = 2000U;
+
+    bool IsReady() const { return ready_; }
+    bool IsTxInFlight() const { return tx_in_flight_; }
 
     bool InitOrRetry(absolute_time_t now, bhl::Display& tft, bool tft_ok,
                      bool force = false) {
@@ -1613,7 +1746,7 @@ class LoraLink {
             bhl::RxMetadata meta{};
             if (lora_.ReadPacket(rx_buf.data(), rx_buf.size(), rx_len, &meta)) {
                 SetBoardLed(cyw43_ok, true);
-                HandleRxPacket(rx_buf.data(), rx_len, meta, tft, tft_ok);
+                HandleRxPacket(now, rx_buf.data(), rx_len, meta, tft, tft_ok);
                 SetBoardLed(cyw43_ok, false);
             } else if (lora_.CrcErrorCount() != prev_crc_errors_) {
                 prev_crc_errors_ = lora_.CrcErrorCount();
@@ -1733,7 +1866,7 @@ class LoraLink {
         g_hud.SetLoraStatus(tft, msg.data(), bhl::color::kGreen);
     }
 
-    void HandleRxPacket(const uint8_t* buf, size_t len,
+    void HandleRxPacket(absolute_time_t now, const uint8_t* buf, size_t len,
                         const bhl::RxMetadata& meta, bhl::Display& tft,
                         bool tft_ok) {
         bhl::SosPacket sos{};
@@ -1778,6 +1911,12 @@ class LoraLink {
                               static_cast<int>(sos.device_id),
                               static_cast<int>(meta.rssi_dbm));
                 g_hud.SetLoraStatus(tft, msg.data(), bhl::color::kRed);
+
+                std::array<char, 32> alert_msg{};
+                std::snprintf(alert_msg.data(), alert_msg.size(), "DANGER: %s",
+                              SignalTypeShortName(sos.signal_type));
+                g_hud.ShowDangerAlert(tft, alert_msg.data(),
+                                      to_us_since_boot(now));
             } else {
                 std::snprintf(msg.data(), msg.size(), "RX:RAW %uB %ddBm",
                               static_cast<unsigned>(len),
@@ -1833,6 +1972,159 @@ void RunCalibration(bhl::Mpu6050GyroOrientation& tracker,
     }
 }
 
+class DebouncedButton {
+  public:
+    explicit DebouncedButton(uint8_t pin, uint32_t debounce_us)
+        : pin_(pin), debounce_us_(debounce_us) {}
+
+    void Init(absolute_time_t now) {
+        gpio_init(pin_);
+        gpio_set_dir(pin_, GPIO_IN);
+        gpio_pull_up(pin_);
+        const bool kPressed = !gpio_get(pin_);
+        raw_pressed_ = kPressed;
+        stable_pressed_ = kPressed;
+        last_change_ = now;
+    }
+
+    bool PollPressedEdge(absolute_time_t now) {
+        const bool kPressed = !gpio_get(pin_);
+        if (kPressed != raw_pressed_) {
+            raw_pressed_ = kPressed;
+            last_change_ = now;
+        }
+        if (raw_pressed_ != stable_pressed_ &&
+            absolute_time_diff_us(last_change_, now) >=
+                static_cast<int64_t>(debounce_us_)) {
+            stable_pressed_ = raw_pressed_;
+            if (stable_pressed_) {
+                return true;
+            }
+        }
+        return false;
+    }
+
+  private:
+    uint8_t pin_ = 0U;
+    uint32_t debounce_us_ = 30'000U;
+    bool raw_pressed_ = false;
+    bool stable_pressed_ = false;
+    absolute_time_t last_change_{};
+};
+
+class Mq2GasMonitor {
+  public:
+    void Init(absolute_time_t now, int& out_gas_ppm) {
+        adc_init();
+        adc_gpio_init(kGasAdcPin);
+        ema_raw_ = ReadAveragedAdc();
+        last_sample_ = now;
+        last_trigger_ = now;
+        dangerous_ = false;
+        enter_confirm_ = 0U;
+        exit_confirm_ = 0U;
+        out_gas_ppm = RawToPpm(ema_raw_);
+    }
+
+    void Poll(absolute_time_t now, int& out_gas_ppm, bool& out_triggered) {
+        out_triggered = false;
+        if (absolute_time_diff_us(last_sample_, now) <
+            static_cast<int64_t>(kGasSamplePeriodUs)) {
+            return;
+        }
+        last_sample_ = now;
+
+        const uint32_t kSample = ReadAveragedAdc();
+        ema_raw_ = (ema_raw_ * 3U + kSample) / 4U;
+        out_gas_ppm = RawToPpm(ema_raw_);
+
+        if (!dangerous_) {
+            if (out_gas_ppm >= kGasDangerEnterPpm) {
+                if (enter_confirm_ < kGasConfirmSamples) {
+                    ++enter_confirm_;
+                }
+                if (enter_confirm_ >= kGasConfirmSamples) {
+                    dangerous_ = true;
+                    exit_confirm_ = 0U;
+                    last_trigger_ = now;
+                    out_triggered = true;
+                }
+            } else {
+                enter_confirm_ = 0U;
+            }
+        } else {
+            if (out_gas_ppm <= kGasDangerExitPpm) {
+                if (exit_confirm_ < kGasConfirmSamples) {
+                    ++exit_confirm_;
+                }
+                if (exit_confirm_ >= kGasConfirmSamples) {
+                    dangerous_ = false;
+                    enter_confirm_ = 0U;
+                }
+            } else {
+                exit_confirm_ = 0U;
+                if (absolute_time_diff_us(last_trigger_, now) >=
+                    static_cast<int64_t>(kGasRepeatPeriodUs)) {
+                    last_trigger_ = now;
+                    out_triggered = true;
+                }
+            }
+        }
+    }
+
+    uint32_t LastRawAdc() const { return ema_raw_; }
+
+  private:
+    static uint32_t ReadAveragedAdc() {
+        adc_select_input(kGasAdcInput);
+        uint32_t sum = 0U;
+        for (uint8_t i = 0U; i < 8U; ++i) {
+            sum += adc_read();
+        }
+        return sum / 8U;
+    }
+
+    static int RawToPpm(uint32_t raw_adc) {
+        const uint32_t kClamped = std::min<uint32_t>(raw_adc, 4095U);
+        return static_cast<int>((kClamped * 2500U) / 4095U);
+    }
+
+    uint32_t ema_raw_ = 0U;
+    uint8_t enter_confirm_ = 0U;
+    uint8_t exit_confirm_ = 0U;
+    bool dangerous_ = false;
+    absolute_time_t last_sample_{};
+    absolute_time_t last_trigger_{};
+};
+
+struct PendingSosFlags {
+    bool manual = false;
+    bool kinetic = false;
+    bool gas = false;
+
+    void DispatchNext(LoraLink& lora_link, absolute_time_t now,
+                      bhl::Display& tft, bool tft_ok) {
+        if (!lora_link.IsReady() || lora_link.IsTxInFlight()) {
+            return;
+        }
+        if (manual) {
+            if (lora_link.SendSos(bhl::SignalType::kSosManual, now, tft,
+                                  tft_ok)) {
+                manual = false;
+            }
+        } else if (kinetic) {
+            if (lora_link.SendSos(bhl::SignalType::kSosKinetic, now, tft,
+                                  tft_ok)) {
+                kinetic = false;
+            }
+        } else if (gas) {
+            if (lora_link.SendSos(bhl::SignalType::kSosGas, now, tft, tft_ok)) {
+                gas = false;
+            }
+        }
+    }
+};
+
 }  // namespace
 
 int main() {
@@ -1841,6 +2133,12 @@ int main() {
     SetBoardLed(kCyw43Ok, true);
 
     EnvMetrics env{};
+    const absolute_time_t kInitTime = get_absolute_time();
+    DebouncedButton sos_button(kSosButtonPin, kButtonDebounceUs);
+    sos_button.Init(kInitTime);
+    Mq2GasMonitor gas_monitor;
+    gas_monitor.Init(kInitTime, env.gas_ppm);
+
     bhl::PicoSpiConfig spi_cfg = bhl::PicoSpiConfig::Default();
     // Keep SPI1 close to the ILI9341 10 MHz datasheet spec for reliable
     // breadboard/jumper transfers without display lockups.
@@ -1891,6 +2189,10 @@ int main() {
     absolute_time_t last_serial_time = last_imu_time;
     absolute_time_t last_led_time = last_imu_time;
 
+    bhl::FallDetector fall_detector;
+    bool pending_fall_sos = false;
+    PendingSosFlags pending_sos{};
+
     auto step_imu = [&]() -> bool {
         if (!imu_ready) {
             return true;
@@ -1903,12 +2205,20 @@ int main() {
             return true;
         }
         last_imu_time = kNow;
-        return tracker.Update(static_cast<float>(kDtUs) * 1e-6F);
+        const float kDtS = static_cast<float>(kDtUs) * 1e-6F;
+        if (!tracker.Update(kDtS)) {
+            return false;
+        }
+        if (fall_detector.Update(tracker.LastGyroDps(), kDtS)) {
+            pending_fall_sos = true;
+        }
+        return true;
     };
 
     if (kTftOk) {
         g_hud.Render(tft, env, tracker.PositionM(), tracker.CurrentTiltZone(),
                      tracker.GetTiltDriveConfig().room_half_extent_m, 0.01F,
+                     to_us_since_boot(get_absolute_time()),
                      [&]() { (void)step_imu(); });
         tft.Flush();
     }
@@ -1943,6 +2253,27 @@ int main() {
             lora_link.Poll(kNow, tft, kTftOk, kCyw43Ok);
         }
 
+        if (sos_button.PollPressedEdge(kNow)) {
+            pending_sos.manual = true;
+            if (stdio_usb_connected()) {
+                std::printf("[BTN] GP0 pressed -> SOS_MANUAL\n");
+                std::fflush(stdout);
+            }
+        }
+
+        bool gas_triggered = false;
+        gas_monitor.Poll(kNow, env.gas_ppm, gas_triggered);
+        if (gas_triggered) {
+            pending_sos.gas = true;
+            if (stdio_usb_connected()) {
+                std::printf(
+                    "[GAS] Dangerous level (%d ppm, raw=%lu) -> SOS_GAS\n",
+                    env.gas_ppm,
+                    static_cast<unsigned long>(gas_monitor.LastRawAdc()));
+                std::fflush(stdout);
+            }
+        }
+
         const int kCmd = getchar_timeout_us(0);
         if (kCmd == 'z' || kCmd == 'Z') {
             if (imu_ready) {
@@ -1958,7 +2289,7 @@ int main() {
                         tft, env, tracker.PositionM(),
                         tracker.CurrentTiltZone(),
                         tracker.GetTiltDriveConfig().room_half_extent_m, 0.01F,
-                        [&]() { (void)step_imu(); });
+                        to_us_since_boot(kNow), [&]() { (void)step_imu(); });
                 }
                 EmitStatus("POS_RESET");
             }
@@ -1981,6 +2312,8 @@ int main() {
             }
             if (imu_ready) {
                 RunCalibration(tracker, active_bus, kCyw43Ok, tft, kTftOk);
+                fall_detector.Reset();
+                pending_fall_sos = false;
                 last_imu_time = get_absolute_time();
                 last_render_time = last_imu_time;
             } else {
@@ -2043,6 +2376,8 @@ int main() {
                 if (TryProbeAndInitSensor(tracker, active_bus, probe_err)) {
                     imu_ready = true;
                     RunCalibration(tracker, active_bus, kCyw43Ok, tft, kTftOk);
+                    fall_detector.Reset();
+                    pending_fall_sos = false;
                     last_imu_time = get_absolute_time();
                     last_render_time = last_imu_time;
                 } else if (absolute_time_diff_us(last_imu_diag_time, kNow) >=
@@ -2065,12 +2400,27 @@ int main() {
                 last_imu_probe_time = get_absolute_time();
                 last_imu_diag_time = last_imu_probe_time;
             } else {
+                fall_detector.Reset();
+                pending_fall_sos = false;
                 last_imu_time = get_absolute_time();
                 if (kTftOk) {
                     g_hud.SetStatus(tft, "READY", bhl::color::kGreen);
                 }
                 EmitStatus("RECOVERED");
             }
+        }
+
+        if (pending_fall_sos) {
+            pending_fall_sos = false;
+            pending_sos.kinetic = true;
+            if (stdio_usb_connected()) {
+                std::printf("[IMU FALL] Fall detected -> SOS_KINETIC\n");
+                std::fflush(stdout);
+            }
+        }
+
+        if constexpr (kEnableLora) {
+            pending_sos.DispatchNext(lora_link, kNow, tft, kTftOk);
         }
 
         const int64_t kRenderPeriodUs = imu_ready ? 16'667 : 100'000;
@@ -2082,10 +2432,10 @@ int main() {
                                1e-6F,
                            0.0005F, 0.1F);
             last_render_time = kNow;
-            g_hud.Render(tft, env, tracker.PositionM(),
-                         tracker.CurrentTiltZone(),
-                         tracker.GetTiltDriveConfig().room_half_extent_m,
-                         kRenderDtS, [&]() { (void)step_imu(); });
+            g_hud.Render(
+                tft, env, tracker.PositionM(), tracker.CurrentTiltZone(),
+                tracker.GetTiltDriveConfig().room_half_extent_m, kRenderDtS,
+                to_us_since_boot(kNow), [&]() { (void)step_imu(); });
         }
 
         const int64_t kLedPeriodUs = imu_ready ? 500'000 : 350'000;

@@ -84,8 +84,8 @@ OUTPUT_PDF = DOCS_DIR / "TraceLink-R1_Datasheet.pdf"
 
 DOC_META = {
     "part_number": "TraceLink R1",
-    "title": "TraceLink R1 Datasheet",
-    "subtitle": "Handheld rescuer tracker, path backtracker, and LoRa sensor link",
+    "title": "TraceLink R1 — Dokumentacja Techniczna",
+    "subtitle": "Ręczny lokalizator ratownika, zapis ścieżki powrotnej i łącze czujników LoRa",
     "doc_id": "BHL-TL-2026-01",
     "rev": "0.2",
     "date": "2026-12-06",
@@ -451,7 +451,7 @@ def draw_system_architecture(cr: cairo.Context, x: float, y: float, w: float, h:
     fill_rect(cr, pwr_x, pwr_y, pwr_w, pwr_h, C_HDR_BG, stroke=C_RULE_DARK, lw=0.7)
     draw_text(
         cr, pwr_x + 4, pwr_y + 4.5,
-        "Power: USB VBUS (5 V) or Battery VSYS (1.8–5.5 V)  →  3V3_OUT (Pin 36, max 300 mA)",
+        "Zasilanie: USB VBUS (5 V) lub Bateria VSYS (1,8–5,5 V)  →  3V3_OUT (Pin 36, maks. 300 mA)",
         pwr_w - 8, color=C_BLACK, font_family=FONT_MONO, size_pt=6.7, align=Align.CENTER
     )
 
@@ -466,8 +466,8 @@ def draw_system_architecture(cr: cairo.Context, x: float, y: float, w: float, h:
     )
     draw_text(
         cr, mcu_x + 6, mcu_y + 25.0,
-        "RP2040 Dual-Core @ 133 MHz\n264 KB SRAM · 2 MB Flash\nWi-Fi Chip (CYW43439)\n\n"
-        "Tracks movement trace, reads\nsensors, drives screen & radio",
+        "RP2040 Dual-Core @ 133 MHz\n264 KB SRAM · 2 MB Flash\nModuł Wi-Fi (CYW43439)\n\n"
+        "Śledzi trasę ruchu, odczytuje\nczujniki, steruje ekranem i radiem",
         mcu_w - 12, color=C_TEXT, size_pt=6.8, align=Align.CENTER, line_spacing=1.20
     )
 
@@ -476,9 +476,9 @@ def draw_system_architecture(cr: cairo.Context, x: float, y: float, w: float, h:
     bw, bh = 128.0, 34.0
     lx = x + 12.0
     left_nodes = [
-        ("MPU-6050 Motion Sensor", "Trace & impact · I2C0 (GP4/5)", True),
-        ("MQ-2 Gas / Smoke", "Air hazard · ADC1 (GP27)", False),
-        ("SW1 Alert Button", "Manual help · GP0 to GND", False),
+        ("Czujnik ruchu MPU-6050", "Ślad i uderzenia · I2C0 (GP4/5)", True),
+        ("Czujnik gazu/dymu MQ-2", "Zagrożenie pow. · ADC1 (GP27)", False),
+        ("Przycisk alarmowy SW1", "Ręczne SOS · GP0 do GND", False),
     ]
     ly = y + 44.0
     for title, sub, bidir in left_nodes:
@@ -493,9 +493,9 @@ def draw_system_architecture(cr: cairo.Context, x: float, y: float, w: float, h:
 
     rx = x + w - bw - 12.0
     right_nodes = [
-        ("SX1278 LoRa (433 MHz)", "Team radio · SPI0 (GP16–21)", True, False),
-        ("2.2\" TFT Screen (ILI9341)", "Trail & HUD · SPI1 (GP9–14)", False, False),
-        ("Free Pins (Extra Sensors)", "GP1–3, GP6–8, GP15, GP22, ADC0/2", True, True),
+        ("Radio LoRa SX1278 (433 MHz)", "Łączność · SPI0 (GP16–21)", True, False),
+        ("Ekran TFT 2,2\" (ILI9341)", "Mapa i HUD · SPI1 (GP9–14)", False, False),
+        ("Wolne piny (rozbudowa)", "GP1–3, GP6–8, GP15, GP22, ADC0/2", True, True),
     ]
     ry = y + 44.0
     for title, sub, bidir, dashed in right_nodes:
@@ -520,7 +520,7 @@ def draw_system_architecture(cr: cairo.Context, x: float, y: float, w: float, h:
 
     draw_text(
         cr, x + 8, y + h - 14.0,
-        "Figure 1.1: TraceLink R1 hardware blocks and Pico W connections.",
+        "Rysunek 1.1: Bloki sprzętowe TraceLink R1 i połączenia z Raspberry Pi Pico W.",
         w - 16, color=C_MUTED, size_pt=7.5, align=Align.CENTER
     )
     return y + h + 10.0
@@ -531,7 +531,7 @@ def draw_register_frame(cr: cairo.Context, x: float, y: float, w: float) -> floa
     inner_w = w - 20.0
     col_w = inner_w / 3.0
 
-    bit_labels = ["Byte 0  (Bits 23..16)", "Byte 1  (Bits 15..8)", "Byte 2  (Bits 7..0)"]
+    bit_labels = ["Bajt 0  (Bity 23..16)", "Bajt 1  (Bity 15..8)", "Bajt 2  (Bity 7..0)"]
     for i, bl in enumerate(bit_labels):
         draw_text(
             cr, inner_x + i * col_w, y, bl, col_w,
@@ -542,8 +542,8 @@ def draw_register_frame(cr: cairo.Context, x: float, y: float, w: float) -> floa
     box_h = 34.0
     fields = [
         ("signal_type", "uint8 (0x01 .. 0x03)", C_HDR_BG),
-        ("device_id [high]", "int16 MSB (Big-Endian)", C_WHITE),
-        ("device_id [low]", "int16 LSB (Big-Endian)", C_WHITE),
+        ("device_id [starszy]", "int16 MSB (Big-Endian)", C_WHITE),
+        ("device_id [młodszy]", "int16 LSB (Big-Endian)", C_WHITE),
     ]
     for i, (fn, fsub, bg) in enumerate(fields):
         bx = inner_x + i * col_w
@@ -558,7 +558,7 @@ def draw_register_frame(cr: cairo.Context, x: float, y: float, w: float) -> floa
     cap_y = box_y + box_h + 5.0
     draw_text(
         cr, x, cap_y,
-        "Figure 4.1: 3-byte LoRa packet layout (bhl::SosPacket in src/include/lora.hpp).",
+        "Rysunek 4.1: Układ 3-bajtowej ramki LoRa (bhl::SosPacket w src/include/lora.hpp).",
         w, color=C_MUTED, size_pt=7.6, align=Align.CENTER
     )
     return cap_y + 16.0
@@ -607,11 +607,11 @@ def load_cad_thumbnail() -> cairo.ImageSurface | None:
 # Pages 1 .. 8
 # ---------------------------------------------------------------------------
 def build_page_1(cr: cairo.Context, total_pages: int) -> None:
-    """Page 1: Cover & System Diagram."""
+    """Strona 1: Okładka i diagram systemu."""
     fill_rect(cr, MARGIN_L, 20.0 * MM, 34.0, 3.5, C_ACCENT)
     draw_text(
         cr, MARGIN_L, 24.5 * MM,
-        "BEST HACKING LEAGUE  ·  HARDWARE DOCUMENTATION",
+        "BEST HACKING LEAGUE  ·  DOKUMENTACJA SPRZĘTOWA",
         CONTENT_W, color=C_MUTED, size_pt=8.2, weight="SemiBold"
     )
 
@@ -624,11 +624,10 @@ def build_page_1(cr: cairo.Context, total_pages: int) -> None:
     y += 14.0
 
     intro = (
-        "<b>TraceLink R1</b> is a handheld device carried by rescuers when working without power, "
-        "cell coverage, or GPS—such as inside smoke-filled buildings, tunnels, or collapsed structures. "
-        "It records the rescuer's path from the entry point on a color screen so they can backtrack their "
-        "way back out, reads local gas and motion sensors, and sends alerts and sensor data between "
-        "rescuers over 433 MHz LoRa radio so team members can locate and check on each other."
+        "<b>TraceLink R1</b> to autonomiczne urządzenie ręczne przenoszone przez ratowników działających bez dostępu "
+        "do sieci 230 V, zasięgu komórkowego ani GPS — m.in. w zadymionych budynkach, tunelach czy po zawaleniach. "
+        "Rejestruje przebytą trasę od punktu wejścia na kolorowym ekranie TFT, umożliwiając bezpieczny powrót po własnym "
+        "śladzie, monitoruje lokalne stężenie gazów i wstrząsy oraz przesyła alarmy SOS pomiędzy ratownikami przez radio LoRa 433 MHz."
     )
     ha = draw_text(cr, MARGIN_L, y, intro, CONTENT_W, color=C_TEXT, size_pt=9.4, line_spacing=1.32, is_markup=True)
     y += ha + 18.0
@@ -641,7 +640,7 @@ def build_page_1(cr: cairo.Context, total_pages: int) -> None:
     draw_table(
         cr, MARGIN_L, col_y,
         [88.0, 96.0, 86.0, CONTENT_W - 270.0],
-        ["Model", "Document ID", "Date", "Main Hardware"],
+        ["Model", "ID dokumentu", "Data", "Główne podzespoły"],
         [[DOC_META["part_number"], DOC_META["doc_id"], DOC_META["date"], "Pico W + SX1278 + ILI9341 + MPU-6050"]],
         mono_cols={1, 2},
         bold_cols={0},
@@ -650,29 +649,30 @@ def build_page_1(cr: cairo.Context, total_pages: int) -> None:
     )
     draw_text(
         cr, MARGIN_L, PAGE_H - 34.0 * MM,
-        "Note: Prototype documentation covering the current Pico W hardware, KiCad wiring schematic, "
-        "firmware drivers, and FreeCAD enclosure model (cad/3d/beacon2.FCStd).",
+        "Uwaga: Dokumentacja prototypu obejmująca aktualną konfigurację Pico W, schemat elektryczny KiCad, "
+        "sterowniki firmware C++ oraz model obudowy 3D FreeCAD (cad/3d/beacon2.FCStd).",
         CONTENT_W, color=C_MUTED, size_pt=7.8, line_spacing=1.24
     )
     draw_chrome(cr, 1, total_pages, "")
 
 
 def build_page_2(cr: cairo.Context, total_pages: int) -> None:
-    """Page 2: Contents & Plain-Language Overview."""
+    """Strona 2: Spis treści i ogólny opis działania."""
     y = TOP_Y
-    y = draw_chapter_title(cr, MARGIN_L, y, CONTENT_W, "Contents", "What Is Inside")
+    y = draw_chapter_title(cr, MARGIN_L, y, CONTENT_W, "Spis treści", "Zawartość dokumentacji")
 
     toc_rows = [
-        ["1", "Overview — What TraceLink R1 Does & Parts Used", "2"],
-        ["2", "Wiring Schematic, Notes & Readable Pinout Tables", "3 – 5"],
-        ["3", "Power Limits & Bus Settings", "6"],
-        ["4", "Movement Backtracking & LoRa Radio Link", "7"],
-        ["5", "3D Enclosure & Parts List (BOM)", "8"],
+        ["1", "Opis projektu — działanie TraceLink R1 i podzespoły", "2"],
+        ["2", "Schemat elektryczny, uwagi i tabele wyprowadzeń", "3 – 5"],
+        ["3", "Limity zasilania i konfiguracja magistral", "6"],
+        ["4", "Zapis trasy powrotnej i protokół radiowy LoRa", "7"],
+        ["5 – 6", "Dokumentacja mechaniczna 3D i spis części (BOM)", "8"],
+        ["7", "Techniki wytwórcze, montaż i przebieg pracy w terenie", "9"],
     ]
     y = draw_table(
         cr, MARGIN_L, y,
-        [36.0, CONTENT_W - 86.0, 50.0],
-        ["Sec.", "Section", "Pages"],
+        [46.0, CONTENT_W - 96.0, 50.0],
+        ["Rozdz.", "Sekcja", "Strony"],
         toc_rows,
         alignments=[Align.CENTER, Align.LEFT, Align.RIGHT],
         mono_cols={0, 2},
@@ -681,104 +681,104 @@ def build_page_2(cr: cairo.Context, total_pages: int) -> None:
         after_gap=14.0,
     )
 
-    y = draw_chapter_title(cr, MARGIN_L, y, CONTENT_W, "1", "Overview")
-    y = draw_section_title(cr, MARGIN_L, y, CONTENT_W, "1.1  What TraceLink R1 Does")
+    y = draw_chapter_title(cr, MARGIN_L, y, CONTENT_W, "1", "Opis projektu")
+    y = draw_section_title(cr, MARGIN_L, y, CONTENT_W, "1.1  Zasada działania TraceLink R1")
     y = draw_bullets(
         cr, MARGIN_L, y, CONTENT_W,
         [
-            "<b>Find Each Other:</b> Each rescuer carries a unit. The 433 MHz LoRa radio links teammates directly without Wi-Fi or cell towers, showing sender ID, signal strength (RSSI/SNR), and help alerts.",
-            "<b>Backtrack Out of Danger:</b> The MPU-6050 motion sensor tracks movement from the starting point and draws a live 2D breadcrumb trail on the 320×240 screen, auto-zooming so the path back to the exit stays visible in zero visibility.",
-            "<b>Read Hazard Sensors:</b> Checks local smoke/flammable gas levels (MQ-2) and sudden impacts or falls (MPU-6050), with screen slots for temperature, humidity, pressure, and CO2.",
-            "<b>Share Data Between Rescuers:</b> Sends alerts and status packets over 433 MHz LoRa to other TraceLink R1 units and compatible ESP32 responder handhelds.",
+            "<b>Łączność bez infrastruktury:</b> Każdy ratownik nosi własną jednostkę. Radio LoRa 433 MHz łączy zespół bezpośrednio bez Wi-Fi i stacji bazowych GSM, wyświetlając ID nadawcy, siłę sygnału (RSSI/SNR) i typ alarmu.",
+            "<b>Powrót po śladzie (Backtracking):</b> Czujnik ruchu MPU-6050 śledzi przemieszczenie od punktu wejścia (0,0) i rysuje na żywo cyjanową ścieżkę na ekranie 320×240, automatycznie skalując widok tak, by droga wyjścia zawsze była widoczna.",
+            "<b>Wykrywanie zagrożeń:</b> Monitoruje poziom dymu i gazów palnych (MQ-2) oraz gwałtowne uderzenia lub upadki (MPU-6050), z polami HUD przygotowanymi pod temperaturę, wilgotność, ciśnienie i CO2.",
+            "<b>Współpraca między platformami:</b> Wysyła zwięzłe alarmy i statusy w paśmie 433 MHz LoRa do innych modułów TraceLink R1 oraz kompatybilnych jednostek ratowniczych na ESP32.",
         ],
-        size_pt=8.6,
-        gap=4.0,
+        size_pt=8.5,
+        gap=3.8,
     )
 
     y += 4.0
-    y = draw_section_title(cr, MARGIN_L, y, CONTENT_W, "1.2  Hardware & Code Map")
+    y = draw_section_title(cr, MARGIN_L, y, CONTENT_W, "1.2  Mapa sprzętu i oprogramowania")
     draw_table(
         cr, MARGIN_L, y,
         [76.0, 124.0, 68.0, 146.0, CONTENT_W - 414.0],
-        ["Part", "Module / Chip", "Bus", "Code File", "Status"],
+        ["Element", "Moduł / Układ", "Magistrala", "Plik w repozytorium", "Status"],
         [
-            ["Controller", "Raspberry Pi Pico W", "—", "src/source/main.cpp", "Working"],
-            ["LoRa Radio", "SX1278 (433 MHz)", "SPI0", "src/include/lora.hpp", "Working"],
-            ["Color Screen", "ILI9341 2.2\" TFT", "SPI1", "src/include/display_driver.hpp", "Working"],
-            ["Motion Sensor", "MPU-6050 (6-axis)", "I2C0", "src/include/mpu6050_driver.hpp", "Working"],
-            ["Gas Sensor", "MQ-2 Analog", "ADC1", "src/source/main.cpp", "Check 5V"],
-            ["Alert Button", "SW1 Push-Button", "GP0", "src/source/main.cpp", "Wired"],
-            ["Peer Mockup", "ESP32 + 16x2 LCD", "LoRa", "esp32-mockup/main.py", "Working"],
-            ["Enclosure", "3D-Printed Shell", "—", "cad/3d/beacon2.FCStd", "Modeled"],
+            ["Kontroler", "Raspberry Pi Pico W", "—", "src/source/main.cpp", "Działa"],
+            ["Radio LoRa", "SX1278 (433 MHz)", "SPI0", "src/include/lora.hpp", "Działa"],
+            ["Ekran TFT", "ILI9341 2,2\"", "SPI1", "src/include/display_driver.hpp", "Działa"],
+            ["Czujnik ruchu", "MPU-6050 (6-osiowy)", "I2C0", "src/include/mpu6050_driver.hpp", "Działa"],
+            ["Czujnik gazu", "MQ-2 Analogowy", "ADC1", "src/source/main.cpp", "Sprawdź 5V"],
+            ["Przycisk SOS", "Mikroswitch SW1", "GP0", "src/source/main.cpp", "Podłączony"],
+            ["Węzeł ESP32", "ESP32 + LCD 16×2", "LoRa", "esp32-mockup/main.py", "Działa"],
+            ["Obudowa", "Druk 3D (PLA / PETG)", "—", "cad/3d/beacon2.FCStd", "Model 3D"],
         ],
         mono_cols={2, 3},
         bold_cols={0},
         font_size=7.8,
         pad_x=4.5,
-        pad_y=3.2,
+        pad_y=3.1,
     )
-    draw_chrome(cr, 2, total_pages, "1. Overview")
+    draw_chrome(cr, 2, total_pages, "1. Opis projektu")
 
 
 def build_page_3(cr: cairo.Context, total_pages: int) -> None:
-    """Page 3: Wiring Schematic & Hardware Notes."""
+    """Strona 3: Schemat elektryczny i uwagi montażowe."""
     y = TOP_Y
-    y = draw_chapter_title(cr, MARGIN_L, y, CONTENT_W, "2", "Wiring & Pinouts")
-    y = draw_section_title(cr, MARGIN_L, y, CONTENT_W, "2.1  Prototype Schematic")
+    y = draw_chapter_title(cr, MARGIN_L, y, CONTENT_W, "2", "Schemat i wyprowadzenia")
+    y = draw_section_title(cr, MARGIN_L, y, CONTENT_W, "2.1  Schemat elektryczny prototypu")
 
     if SCHEMATIC_PATH.exists():
         y = draw_image_surface(
             cr, MARGIN_L, y, CONTENT_W, 292.0,
             cairo.ImageSurface.create_from_png(str(SCHEMATIC_PATH)),
-            "Figure 2.1: Current KiCad wiring diagram — Pico W (A1), LoRa SX1278, ILI9341 screen, MPU-6050, MQ-2, and SW1."
+            "Rysunek 2.1: Aktualny schemat KiCad — Pico W (A1), LoRa SX1278, ekran ILI9341, MPU-6050, MQ-2 oraz SW1."
         )
     else:
-        y = draw_note(cr, MARGIN_L, y, CONTENT_W, "NOTE", f"Schematic image missing: {escape(str(SCHEMATIC_PATH))}")
+        y = draw_note(cr, MARGIN_L, y, CONTENT_W, "UWAGA", f"Brak pliku schematu: {escape(str(SCHEMATIC_PATH))}")
 
-    y = draw_section_title(cr, MARGIN_L, y + 2.0, CONTENT_W, "2.2  Things to Watch Out For")
+    y = draw_section_title(cr, MARGIN_L, y + 2.0, CONTENT_W, "2.2  Ważne uwagi przed uruchomieniem")
     y = draw_note(
         cr, MARGIN_L, y, CONTENT_W,
-        "CHECK BEFORE POWERING UP",
-        "1) <b>MQ-2 Gas Sensor Power:</b> Figure 2.1 wires MQ-2 VCC to the 3V3 pin, but most MQ-2 modules need <b>5 V</b> (~150 mA) to heat the sensor properly. If you power it from 5 V (VBUS/VSYS or boost), add a resistor divider on AO so GP27 never sees more than 3.3 V.\n"
-        "2) <b>Screen Backlight (LED pin):</b> Figure 2.1 connects LCD LED directly to 3V3 (always on). In code, <tt>display_driver.hpp</tt> expects <b>GP13 (Pin 17)</b> so firmware can turn the backlight on and off.",
+        "SPRAWDŹ PRZED PODŁĄCZENIEM ZASILANIA",
+        "1) <b>Zasilanie czujnika gazu MQ-2:</b> Rysunek 2.1 łączy VCC MQ-2 do linii 3V3, jednak grzałka MQ-2 wymaga zazwyczaj <b>5 V</b> (~150 mA). Przy zasilaniu z 5 V (VBUS/VSYS lub przetwornica boost) zastosuj dzielnik rezystorowy na wyjściu AO, aby pin GP27 nie otrzymał więcej niż 3,3 V.\n"
+        "2) <b>Podświetlenie ekranu (pin LED):</b> Na schemacie pin LED podłączono na stałe do 3V3. Sterownik <tt>display_driver.hpp</tt> domyślnie obsługuje <b>GP13 (Pin 17)</b> do programowego sterowania jasnością.",
         is_warning=True,
     )
     draw_bullets(
         cr, MARGIN_L, y, CONTENT_W,
         [
-            "<b>Reserved Wi-Fi Pins:</b> On a Pico W, <tt>GP23</tt>, <tt>GP24</tt>, <tt>GP25</tt>, and <tt>GP29</tt> belong to the onboard wireless chip. Do not wire anything to them.",
-            "<b>Free Pins for More Sensors:</b> <tt>GP1–GP3</tt>, <tt>GP6–GP8</tt>, <tt>GP15</tt>, <tt>GP22</tt>, <tt>GP26 (ADC0)</tt>, and <tt>GP28 (ADC2)</tt> are free (plus <tt>GP13</tt> if LED stays wired to 3V3).",
+            "<b>Zarezerwowane piny Wi-Fi:</b> W Raspberry Pi Pico W piny <tt>GP23</tt>, <tt>GP24</tt>, <tt>GP25</tt> oraz <tt>GP29</tt> należą do układu radiowego CYW43439. Nie należy nic do nich podłączać.",
+            "<b>Wolne piny pod rozbudowę:</b> <tt>GP1–GP3</tt>, <tt>GP6–GP8</tt>, <tt>GP15</tt>, <tt>GP22</tt>, <tt>GP26 (ADC0)</tt> oraz <tt>GP28 (ADC2)</tt> pozostają wolne (plus <tt>GP13</tt>, jeśli LED jest na stałe na 3V3).",
         ],
         size_pt=8.4,
         gap=3.5,
     )
-    draw_chrome(cr, 3, total_pages, "2. Wiring & Pinouts")
+    draw_chrome(cr, 3, total_pages, "2. Schemat i wyprowadzenia")
 
 
 def build_page_4(cr: cairo.Context, total_pages: int) -> None:
-    """Page 4: Readable Pinout Tables — LoRa Radio & Color Screen."""
+    """Strona 4: Tabele wyprowadzeń — Radio LoRa i ekran TFT."""
     y = TOP_Y
-    y = draw_section_title(cr, MARGIN_L, y, CONTENT_W, "2.3  LoRa Radio Pinout (SX1278 · 433 MHz · SPI0)")
+    y = draw_section_title(cr, MARGIN_L, y, CONTENT_W, "2.3  Wyprowadzenia radia LoRa (SX1278 · 433 MHz · SPI0)")
     ht = draw_text(
         cr, MARGIN_L, y,
-        "Connects the 433 MHz LoRa radio module to Pico W SPI0 at 3.3 V (matches src/include/lora.hpp).",
+        "Połączenia modułu radiowego 433 MHz z magistralą SPI0 w logice 3,3 V (zgodne z src/include/lora.hpp).",
         CONTENT_W, color=C_TEXT, size_pt=8.4, line_spacing=1.22
     )
     y += ht + 8.0
 
     pin_cols = [88.0, 60.0, 106.0, 44.0, CONTENT_W - 298.0]
-    pin_hdr = ["Module Pin", "Pico Pin", "Pico Signal", "Dir", "What It Does"]
+    pin_hdr = ["Pin modułu", "Pin Pico", "Sygnał Pico", "Kier.", "Funkcja"]
     pin_align = [Align.LEFT, Align.CENTER, Align.LEFT, Align.CENTER, Align.LEFT]
 
     lora_rows = [
-        ["1  VCC (3V3)", "Pin 36", "3V3_OUT", "Power", "3.3 V power supply (do not use 5 V)"],
-        ["2  MISO", "Pin 21", "GP16 (SPI0 RX)", "In", "Data from LoRa chip to Pico"],
-        ["3  NSS (CS)", "Pin 22", "GP17 (SPI0 CSn)", "Out", "Chip select (pulled low for SPI transfers)"],
-        ["4  SCK", "Pin 24", "GP18 (SPI0 SCK)", "Out", "SPI clock (4.0 MHz)"],
-        ["5  MOSI", "Pin 25", "GP19 (SPI0 TX)", "Out", "Data from Pico to LoRa chip"],
-        ["6  RST", "Pin 26", "GP20 (GPIO)", "Out", "Hardware reset (active low)"],
-        ["7  DIO0", "Pin 27", "GP21 (IRQ)", "In", "Rising-edge interrupt on TX/RX done"],
-        ["8  GND", "Pin 38", "GND", "Power", "Common ground (any Pico GND pin works)"],
+        ["1  VCC (3V3)", "Pin 36", "3V3_OUT", "Zasil.", "Zasilanie 3,3 V (nie podłączać 5 V!)"],
+        ["2  MISO", "Pin 21", "GP16 (SPI0 RX)", "We", "Dane z układu LoRa do Pico"],
+        ["3  NSS (CS)", "Pin 22", "GP17 (SPI0 CSn)", "Wy", "Wybór układu (stan niski podczas transmisji)"],
+        ["4  SCK", "Pin 24", "GP18 (SPI0 SCK)", "Wy", "Zegar magistrali SPI (4,0 MHz)"],
+        ["5  MOSI", "Pin 25", "GP19 (SPI0 TX)", "Wy", "Dane z Pico do układu LoRa"],
+        ["6  RST", "Pin 26", "GP20 (GPIO)", "Wy", "Reset sprzętowy (aktywny stan niski)"],
+        ["7  DIO0", "Pin 27", "GP21 (IRQ)", "We", "Przerwanie narastające po TX/RX"],
+        ["8  GND", "Pin 38", "GND", "Masa", "Wspólna masa (dowolny pin GND Pico)"],
     ]
     y = draw_table(
         cr, MARGIN_L, y, pin_cols, pin_hdr, lora_rows,
@@ -786,24 +786,24 @@ def build_page_4(cr: cairo.Context, total_pages: int) -> None:
         font_size=8.1, pad_x=5.0, pad_y=4.2, after_gap=18.0,
     )
 
-    y = draw_section_title(cr, MARGIN_L, y, CONTENT_W, "2.4  Color Screen Pinout (ILI9341 2.2\" TFT · SPI1)")
+    y = draw_section_title(cr, MARGIN_L, y, CONTENT_W, "2.4  Wyprowadzenia ekranu TFT (ILI9341 2,2\" · SPI1)")
     ht = draw_text(
         cr, MARGIN_L, y,
-        "Connects the 320×240 screen to Pico W SPI1 with DMA (matches src/include/display_driver.hpp).",
+        "Połączenia kolorowego wyświetlacza 320×240 z magistralą SPI1 z DMA (zgodne z src/include/display_driver.hpp).",
         CONTENT_W, color=C_TEXT, size_pt=8.4, line_spacing=1.22
     )
     y += ht + 8.0
 
     lcd_rows = [
-        ["1  VCC (3V3)", "Pin 36", "3V3_OUT", "Power", "3.3 V display logic supply"],
-        ["2  SDO / MISO", "—", "Not Connected", "—", "Unused (driver only writes to screen)"],
-        ["3  CS", "Pin 12", "GP9 (SPI1 CSn)", "Out", "Display chip select (active low)"],
-        ["4  SCK", "Pin 14", "GP10 (SPI1 SCK)", "Out", "SPI clock (10–12.5 MHz)"],
-        ["5  SDI / MOSI", "Pin 15", "GP11 (SPI1 TX)", "Out", "Pixel & command data (DMA enabled)"],
-        ["6  DC / RS", "Pin 16", "GP12 (GPIO)", "Out", "Low = command, High = pixel data"],
-        ["7  LED", "Pin 36*", "3V3_OUT / GP13*", "Power", "3V3 in schematic; GP13 (Pin 17) in code"],
-        ["8  RST", "Pin 19", "GP14 (GPIO)", "Out", "Hardware screen reset (active low)"],
-        ["9  GND", "Pin 38", "GND", "Power", "Common ground"],
+        ["1  VCC (3V3)", "Pin 36", "3V3_OUT", "Zasil.", "Zasilanie logiki ekranu 3,3 V"],
+        ["2  SDO / MISO", "—", "Niepodłączony", "—", "Nieużywany (sterownik tylko zapisuje)"],
+        ["3  CS", "Pin 12", "GP9 (SPI1 CSn)", "Wy", "Wybór wyświetlacza (stan niski)"],
+        ["4  SCK", "Pin 14", "GP10 (SPI1 SCK)", "Wy", "Zegar SPI (10–12,5 MHz)"],
+        ["5  SDI / MOSI", "Pin 15", "GP11 (SPI1 TX)", "Wy", "Dane pikseli i komend (obsługa DMA)"],
+        ["6  DC / RS", "Pin 16", "GP12 (GPIO)", "Wy", "Niski = komenda, Wysoki = piksele"],
+        ["7  LED", "Pin 36*", "3V3_OUT / GP13*", "Zasil.", "3V3 na schemacie; GP13 (Pin 17) w kodzie"],
+        ["8  RST", "Pin 19", "GP14 (GPIO)", "Wy", "Reset sprzętowy ekranu (stan niski)"],
+        ["9  GND", "Pin 38", "GND", "Masa", "Wspólna masa układu"],
     ]
     y = draw_table(
         cr, MARGIN_L, y, pin_cols, pin_hdr, lcd_rows,
@@ -813,33 +813,33 @@ def build_page_4(cr: cairo.Context, total_pages: int) -> None:
 
     draw_note(
         cr, MARGIN_L, y, CONTENT_W,
-        "WIRING TIP",
-        "Keep SPI1 display wires short (under ~15 cm) so 10–12.5 MHz pixel updates stay clean on a breadboard. "
-        "All Pico GND pins (3, 8, 13, 18, 23, 28, 38) are connected together internally."
+        "WSKAZÓWKA MONTAŻOWA",
+        "Przewody magistrali SPI1 ekranu na płytce stykowej powinny być krótkie (poniżej ~15 cm), aby utrzymać stabilne "
+        "transfery pikseli przy 10–12,5 MHz. Wszystkie piny GND w Pico (3, 8, 13, 18, 23, 28, 38) są połączone wewnętrznie."
     )
-    draw_chrome(cr, 4, total_pages, "2. Wiring & Pinouts")
+    draw_chrome(cr, 4, total_pages, "2. Schemat i wyprowadzenia")
 
 
 def build_page_5(cr: cairo.Context, total_pages: int) -> None:
-    """Page 5: Readable Pinout Tables — Sensors, Button & Pico W Summary."""
+    """Strona 5: Tabele wyprowadzeń — Czujniki, przycisk i mapa pinów."""
     y = TOP_Y
-    y = draw_section_title(cr, MARGIN_L, y, CONTENT_W, "2.5  Motion Sensor Pinout (MPU-6050 · I2C0)")
+    y = draw_section_title(cr, MARGIN_L, y, CONTENT_W, "2.5  Wyprowadzenia czujnika ruchu (MPU-6050 · I2C0)")
     ht = draw_text(
         cr, MARGIN_L, y,
-        "Tracks 3D tilt/rotation for path backtracking and impact detection (I2C address 0x68 with AD0 low).",
+        "Mierzy obrót i przyspieszenia do zapisu trasy oraz wykrywania upadków (adres I2C 0x68 przy AD0=GND).",
         CONTENT_W, color=C_TEXT, size_pt=8.4, line_spacing=1.22
     )
     y += ht + 8.0
 
     pin_cols = [88.0, 60.0, 106.0, 44.0, CONTENT_W - 298.0]
-    pin_hdr = ["Module Pin", "Pico Pin", "Pico Signal", "Dir", "What It Does"]
+    pin_hdr = ["Pin modułu", "Pin Pico", "Sygnał Pico", "Kier.", "Funkcja"]
     pin_align = [Align.LEFT, Align.CENTER, Align.LEFT, Align.CENTER, Align.LEFT]
 
     imu_rows = [
-        ["1  VCC", "Pin 36", "3V3_OUT", "Power", "3.3 V sensor supply"],
-        ["2  SDA", "Pin 6", "GP4 (I2C0 SDA)", "I/O", "I2C data line (400 kHz, internal pull-up)"],
-        ["3  SCL", "Pin 7", "GP5 (I2C0 SCL)", "Out", "I2C clock line (400 kHz, internal pull-up)"],
-        ["4  GND", "Pin 3", "GND", "Power", "Common ground (tie AD0 to GND for 0x68)"],
+        ["1  VCC", "Pin 36", "3V3_OUT", "Zasil.", "Zasilanie czujnika 3,3 V"],
+        ["2  SDA", "Pin 6", "GP4 (I2C0 SDA)", "We/Wy", "Linia danych I2C (400 kHz, pull-up)"],
+        ["3  SCL", "Pin 7", "GP5 (I2C0 SCL)", "Wy", "Linia zegara I2C (400 kHz, pull-up)"],
+        ["4  GND", "Pin 3", "GND", "Masa", "Wspólna masa (AD0 do GND -> adres 0x68)"],
     ]
     y = draw_table(
         cr, MARGIN_L, y, pin_cols, pin_hdr, imu_rows,
@@ -847,16 +847,16 @@ def build_page_5(cr: cairo.Context, total_pages: int) -> None:
         font_size=8.1, pad_x=5.0, pad_y=4.0, after_gap=14.0,
     )
 
-    y = draw_section_title(cr, MARGIN_L, y, CONTENT_W, "2.6  Gas Sensor (MQ-2) & Alert Button (SW1)")
+    y = draw_section_title(cr, MARGIN_L, y, CONTENT_W, "2.6  Czujnik gazu (MQ-2) i przycisk alarmowy (SW1)")
     sensor_rows = [
-        ("GROUP", "MQ-2 Smoke & Flammable Gas Sensor (ADC1)"),
-        ["1  VCC", "Pin 36*", "3V3_OUT*", "Power", "Wired to 3V3 in schematic (check 5 V heater)"],
-        ["2  AO", "Pin 32", "GP27 (ADC1)", "In", "Analog gas reading (0..3.3 V max!)"],
-        ["3  DO", "—", "Not Connected", "—", "Unused digital threshold pin"],
-        ["4  GND", "Pin 3", "GND", "Power", "Common ground"],
-        ("GROUP", "SW1 Manual Help / SOS Button"),
-        ["Side A", "Pin 1", "GP0 (GPIO)", "In", "Internal pull-up enabled; low when pressed"],
-        ["Side B", "Pin 3", "GND", "Power", "Ground return for switch"],
+        ("GROUP", "Czujnik dymu i gazów palnych MQ-2 (ADC1)"),
+        ["1  VCC", "Pin 36*", "3V3_OUT*", "Zasil.", "3V3 na schemacie (zalecane 5 V dla grzałki)"],
+        ["2  AO", "Pin 32", "GP27 (ADC1)", "We", "Wyjście analogowe (maks. 0..3,3 V!)"],
+        ["3  DO", "—", "Niepodłączony", "—", "Nieużywane wyjście progowe cyfrowe"],
+        ["4  GND", "Pin 3", "GND", "Masa", "Wspólna masa"],
+        ("GROUP", "Przycisk ręcznego alarmu SOS (SW1)"),
+        ["Styk A", "Pin 1", "GP0 (GPIO)", "We", "Wewnętrzny pull-up; stan niski po wciśnięciu"],
+        ["Styk B", "Pin 3", "GND", "Masa", "Powrót masy przycisku"],
     ]
     y = draw_table(
         cr, MARGIN_L, y, pin_cols, pin_hdr, sensor_rows,
@@ -864,21 +864,21 @@ def build_page_5(cr: cairo.Context, total_pages: int) -> None:
         font_size=8.1, pad_x=5.0, pad_y=3.8, after_gap=14.0,
     )
 
-    y = draw_section_title(cr, MARGIN_L, y, CONTENT_W, "2.7  Pico W Pin Usage Overview")
+    y = draw_section_title(cr, MARGIN_L, y, CONTENT_W, "2.7  Podsumowanie użytych pinów Pico W")
     summary_rows = [
-        ["GP0", "Pin 1", "SW1 Button", "Active-low manual alert input"],
-        ["GP4 – GP5", "Pins 6 – 7", "I2C0 (MPU-6050)", "400 kHz Fast Mode (100 kHz fallback)"],
-        ["GP9–12, GP14", "12, 14–16, 19", "SPI1 (ILI9341 TFT)", "Screen CS, SCK, MOSI, DC, RST"],
-        ["GP13", "Pin 17", "TFT Backlight (opt.)", "Used in display_driver.hpp (3V3 in schematic)"],
-        ["GP16 – GP21", "21, 22, 24–27", "SPI0 (SX1278 LoRa)", "MISO, NSS, SCK, MOSI, RST, DIO0"],
-        ["GP27", "Pin 32", "ADC1 (MQ-2 AO)", "12-bit analog smoke/gas sampling"],
-        ["GP1–3, 6–8, 15, 22, 26, 28", "Various", "Free GPIOs", "Available for BME280, CO2, GPS, or buzzer"],
-        ["GP23, 24, 25, 29", "Internal", "Reserved (Wi-Fi)", "Used by CYW43439 wireless chip — do not use"],
+        ["GP0", "Pin 1", "Przycisk SW1", "Ręczny sygnał SOS (aktywny stan niski)"],
+        ["GP4 – GP5", "Piny 6 – 7", "I2C0 (MPU-6050)", "Tryb Fast 400 kHz (awaryjnie 100 kHz)"],
+        ["GP9–12, GP14", "12, 14–16, 19", "SPI1 (TFT ILI9341)", "CS, SCK, MOSI, DC oraz RST ekranu"],
+        ["GP13", "Pin 17", "Podświetlenie (opc.)", "Obsługiwane w display_driver.hpp (3V3 na schem.)"],
+        ["GP16 – GP21", "21, 22, 24–27", "SPI0 (LoRa SX1278)", "MISO, NSS, SCK, MOSI, RST, DIO0"],
+        ["GP27", "Pin 32", "ADC1 (MQ-2 AO)", "12-bitowe próbkowanie dymu i gazu"],
+        ["GP1–3, 6–8, 15, 22, 26, 28", "Różne", "Wolne GPIO", "Pod BME280, CO2, GPS lub buzzer"],
+        ["GP23, 24, 25, 29", "Wewnętrzne", "Zajęte (Wi-Fi)", "Układ CYW43439 — nie używać zewnętrznie"],
     ]
     draw_table(
         cr, MARGIN_L, y,
         [108.0, 88.0, 102.0, CONTENT_W - 298.0],
-        ["GPIO", "Pico Pins", "Assigned To", "Notes"],
+        ["GPIO", "Piny Pico", "Przypisanie", "Uwagi"],
         summary_rows,
         mono_cols={0, 1},
         bold_cols={2},
@@ -886,25 +886,25 @@ def build_page_5(cr: cairo.Context, total_pages: int) -> None:
         pad_x=4.5,
         pad_y=3.0,
     )
-    draw_chrome(cr, 5, total_pages, "2. Wiring & Pinouts")
+    draw_chrome(cr, 5, total_pages, "2. Schemat i wyprowadzenia")
 
 
 def build_page_6(cr: cairo.Context, total_pages: int) -> None:
-    """Page 6: Power Limits & Bus Settings."""
+    """Strona 6: Zasilanie i konfiguracja magistral."""
     y = TOP_Y
-    y = draw_chapter_title(cr, MARGIN_L, y, CONTENT_W, "3", "Power & Bus Settings")
+    y = draw_chapter_title(cr, MARGIN_L, y, CONTENT_W, "3", "Zasilanie i magistrale")
 
-    y = draw_section_title(cr, MARGIN_L, y, CONTENT_W, "3.1  Power Rails & Electrical Limits")
+    y = draw_section_title(cr, MARGIN_L, y, CONTENT_W, "3.1  Szyny zasilania i limity elektryczne")
     y = draw_table(
         cr, MARGIN_L, y,
         [124.0, 96.0, 84.0, CONTENT_W - 304.0],
-        ["Rail / Signal", "Pico Pin", "Allowed Range", "Notes"],
+        ["Szyna / Sygnał", "Pin Pico", "Dopuszczalny zakres", "Uwagi"],
         [
-            ["USB Power (VBUS)", "Pin 40", "4.5 – 5.5 V", "5 V from USB cable when plugged in"],
-            ["Battery / Sys (VSYS)", "Pin 39", "1.8 – 5.5 V", "Feeds Pico onboard 3.3 V buck-boost"],
-            ["3.3 V Output (3V3_OUT)", "Pin 36", "3.3 V · max 300 mA", "Powers LoRa, screen, and IMU"],
-            ["GPIO / ADC Pins", "GP0 .. GP28", "0 – 3.3 V (3.63 max)", "Never feed 5 V directly into any GPIO"],
-            ["LoRa TX Power", "SX1278 PA_BOOST", "+14 dBm (up to +20)", "Configured in bhl::LoRaConfig"],
+            ["Zasilanie USB (VBUS)", "Pin 40", "4,5 – 5,5 V", "5 V z portu USB podczas testów / ładowania"],
+            ["Bateria / Sys (VSYS)", "Pin 39", "1,8 – 5,5 V", "Zasila wbudowaną przetwornicę 3,3 V Pico"],
+            ["Wyjście 3,3 V (3V3_OUT)", "Pin 36", "3,3 V · maks. 300 mA", "Zasila moduł LoRa, ekran TFT oraz IMU"],
+            ["Piny GPIO / ADC", "GP0 .. GP28", "0 – 3,3 V (3,63 maks.)", "Nigdy nie podawać 5 V bezpośrednio na GPIO"],
+            ["Moc nadawania LoRa", "SX1278 PA_BOOST", "+14 dBm (do +20)", "Konfigurowane w bhl::LoRaConfig"],
         ],
         mono_cols={1, 2},
         bold_cols={0},
@@ -914,17 +914,17 @@ def build_page_6(cr: cairo.Context, total_pages: int) -> None:
         after_gap=14.0,
     )
 
-    y = draw_section_title(cr, MARGIN_L, y, CONTENT_W, "3.2  Bus Speeds & Addresses in Firmware")
+    y = draw_section_title(cr, MARGIN_L, y, CONTENT_W, "3.2  Prędkości magistral i adresy w firmware")
     y = draw_table(
         cr, MARGIN_L, y,
-        [52.0, 96.0, 96.0, 78.0, CONTENT_W - 322.0],
-        ["Bus", "Device", "Speed / Rate", "Mode / Addr", "Driver Behavior"],
+        [62.0, 92.0, 94.0, 76.0, CONTENT_W - 324.0],
+        ["Magistrala", "Urządzenie", "Prędkość", "Tryb / Adres", "Zachowanie sterownika"],
         [
-            ["SPI0", "SX1278 LoRa", "4.0 MHz", "SPI Mode 0", "Software CS on GP17, DIO0 IRQ on GP21"],
-            ["SPI1", "ILI9341 TFT", "12.5 MHz (10+ spec)", "Mode 0 (16-bit)", "DMA strip transfers (ping-pong buffers)"],
-            ["I2C0", "MPU-6050 IMU", "400 kHz (100 fb)", "0x68 (AD0 low)", "Auto bus-recovery + 500 Hz gyro read rate"],
-            ["ADC1", "MQ-2 AO", "12-bit SAR", "Single-ended", "0..4095 raw count on GP27 (0..3.3 V)"],
-            ["GPIO0", "SW1 Button", "Digital input", "Pull-up", "Reads low when rescuer presses button"],
+            ["SPI0", "LoRa SX1278", "4,0 MHz", "SPI Tryb 0", "Programowy CS na GP17, przerwanie DIO0 na GP21"],
+            ["SPI1", "TFT ILI9341", "12,5 MHz", "Tryb 0 (16-bit)", "Transfery paskowe DMA (podwójne buforowanie)"],
+            ["I2C0", "IMU MPU-6050", "400 kHz (100 fb)", "0x68 (AD0=GND)", "Auto-odzyskiwanie magistrali + odczyt 500 Hz"],
+            ["ADC1", "MQ-2 AO", "12-bit SAR", "Single-ended", "Surowy odczyt 0..4095 na GP27 (0..3,3 V)"],
+            ["GPIO0", "Przycisk SW1", "Wejście cyfr.", "Pull-up", "Stan niski po naciśnięciu przez ratownika"],
         ],
         mono_cols={0, 2, 3},
         bold_cols={1},
@@ -934,74 +934,74 @@ def build_page_6(cr: cairo.Context, total_pages: int) -> None:
         after_gap=14.0,
     )
 
-    y = draw_section_title(cr, MARGIN_L, y, CONTENT_W, "3.3  Battery & Power Budget Notes")
+    y = draw_section_title(cr, MARGIN_L, y, CONTENT_W, "3.3  Bilans mocy i zasilanie bateryjne")
     y = draw_bullets(
         cr, MARGIN_L, y, CONTENT_W,
         [
-            "<b>Main Power Consumers:</b> The 2.2\" screen backlight, the MQ-2 gas sensor heater (~150 mA at 5 V if always on), and LoRa transmit bursts draw the bulk of the power.",
-            "<b>3V3_OUT Limit:</b> The Pico W onboard regulator supports up to <b>300 mA</b> for external modules. Keeping the MQ-2 heater on a separate 5 V / VSYS boost rail (gated or switched if needed) keeps 3V3 clean for the LoRa radio and IMU.",
-            "<b>Portable Supply:</b> Designed to run off a single 18650 Li-Ion cell with a TP4056 charger and boost/step-down stage, or a USB power bank into VBUS/VSYS during testing.",
+            "<b>Główne odbiorniki energii:</b> Podświetlenie ekranu 2,2\", grzałka czujnika gazu MQ-2 (~150 mA przy 5 V) oraz impulsy nadawania LoRa odpowiadają za większość poboru prądu.",
+            "<b>Limit 3V3_OUT:</b> Wbudowany stabilizator Pico W dostarcza do <b>300 mA</b> dla modułów zewnętrznych. Oddzielenie grzałki MQ-2 na szynę 5 V / VSYS chroni czułe zasilanie radia LoRa i IMU.",
+            "<b>Praca w terenie (Off-Grid):</b> Układ przystosowany jest do zasilania z ogniwa Li-Ion 18650 (3500 mAh) z ładowarką TP4056 i przetwornicą boost, lub z powerbanku USB podczas testów.",
         ],
         size_pt=8.4,
         gap=4.0,
     )
-    draw_chrome(cr, 6, total_pages, "3. Power & Bus Settings")
+    draw_chrome(cr, 6, total_pages, "3. Zasilanie i magistrale")
 
 
 def build_page_7(cr: cairo.Context, total_pages: int) -> None:
-    """Page 7: Movement Backtracking & LoRa Radio Protocol."""
+    """Strona 7: Zapis ścieżki powrotnej i protokół radiowy LoRa."""
     y = TOP_Y
-    y = draw_chapter_title(cr, MARGIN_L, y, CONTENT_W, "4", "Tracking & Radio Link")
+    y = draw_chapter_title(cr, MARGIN_L, y, CONTENT_W, "4", "Śledzenie i łączność LoRa")
 
-    y = draw_section_title(cr, MARGIN_L, y, CONTENT_W, "4.1  How Movement Backtracking & HUD Work")
+    y = draw_section_title(cr, MARGIN_L, y, CONTENT_W, "4.1  Jak działa zapis trasy i interfejs HUD")
     blocks = [
-        ("Entry Origin & Breadcrumb Trail:", "When calibrated at the entrance, the unit marks (0, 0) with two rings on the 320×240 map. As the rescuer moves, the MPU-6050 quaternion tracker integrates orientation and plots a continuous cyan trail. If the rescuer walks farther out, the map automatically zooms out so the entire trace back to the entrance stays visible."),
-        ("Top Bar (Status & Environment):", "Shows system state (<tt>BOOT</tt>, <tt>CAL</tt>, <tt>READY</tt>, <tt>WAIT</tt>) plus five environmental fields: temperature, humidity, pressure, CO2, and gas ppm."),
-        ("Bottom Bar (Team Radio & Distance):", "Left pill shows LoRa radio status and incoming alerts with sender ID and signal strength (<tt>RX:SOS_GAS #1234 -72dBm</tt>). Right pill shows current map zoom (<tt>Z</tt>) and straight-line distance from entry (<tt>D</tt> in meters)."),
-        ("Device Identity:", "Each unit generates a repeatable 16-bit <tt>device_id</tt> (1000..9999) from its Pico flash ID so teammates can tell who sent an alert."),
+        ("Punkt wejścia i ścieżka okruszków:", "Po kalibracji przy wejściu urządzenie wyznacza początek układu (0, 0) dwoma okręgami na mapie 320×240. Podczas marszu MPU-6050 całkuje orientację i rysuje ciągłą cyjanową linię. W miarę oddalania się mapa automatycznie oddala widok, aby cała trasa powrotna pozostała w kadrze."),
+        ("Górny pasek (Status i środowisko):", "Pokazuje stan systemu (<tt>BOOT</tt>, <tt>CAL</tt>, <tt>READY</tt>, <tt>WAIT</tt>) oraz 5 pól telemetrycznych: temperaturę, wilgotność, ciśnienie, CO2 i stężenie gazu."),
+        ("Dolny pasek (Radio i dystans):", "Lewa kapsuła prezentuje status LoRa oraz przychodzące alarmy z ID nadawcy i siłą sygnału (<tt>RX:SOS_GAS #1234 -72dBm</tt>). Prawa podaje aktualne zbliżenie (<tt>Z</tt>) oraz odległość w linii prostej od wyjścia (<tt>D</tt> w metrach)."),
+        ("Identyfikator urządzenia:", "Każdy węzeł generuje powtarzalny 16-bitowy <tt>device_id</tt> (1000..9999) z unikalnego numeru pamięci flash Pico."),
     ]
     for head, body in blocks:
         h = draw_text(
             cr, MARGIN_L, y, f"<b>{escape(head)}</b> {body}", CONTENT_W,
-            color=C_TEXT, size_pt=8.2, line_spacing=1.22, is_markup=True
+            color=C_TEXT, size_pt=8.1, line_spacing=1.18, is_markup=True
         )
-        y += h + 3.8
+        y += h + 3.0
 
-    y += 2.0
-    y = draw_section_title(cr, MARGIN_L, y, CONTENT_W, "4.2  LoRa Radio Settings (SX1278)")
+    y += 1.0
+    y = draw_section_title(cr, MARGIN_L, y, CONTENT_W, "4.2  Parametry radia LoRa (SX1278)")
     y = draw_table(
         cr, MARGIN_L, y,
         [118.0, 108.0, 96.0, CONTENT_W - 322.0],
-        ["Setting", "Config Field", "Value", "Why It Is Set This Way"],
+        ["Parametr", "Pole konfiguracji", "Wartość", "Uzasadnienie doboru"],
         [
-            ["Frequency", "frequency_hz", "433.000 MHz", "Matches SX1278 433 MHz modules & antennas"],
-            ["Spreading Factor", "spreading_factor", "SF7", "Fast packets with good indoor range"],
-            ["Bandwidth", "bandwidth", "125 kHz", "Standard narrowband LoRa channel"],
-            ["Coding Rate", "coding_rate", "4/5", "Light error correction"],
-            ["Sync Word", "sync_word", "0x12", "Private team network (ignores LoRaWAN)"],
-            ["Preamble / CRC", "preamble_length", "8 sym · CRC ON", "Drops corrupted frames automatically"],
-            ["TX Power", "tx_power_dbm", "+14 dBm", "Uses PA_BOOST pin (configurable to +20)"],
-            ["ESP32 Interop", "esp32-mockup/config.py", "Same RF & frame", "Tested against ESP32 MicroPython unit"],
+            ["Częstotliwość", "frequency_hz", "433.000 MHz", "Zgodna z modułami SX1278 433 MHz i antenami"],
+            ["Spreading Factor", "spreading_factor", "SF7", "Krótki czas pakietu i dobra penetracja budynków"],
+            ["Szerokość pasma", "bandwidth", "125 kHz", "Standardowy wąskopasmowy kanał LoRa"],
+            ["Kodowanie korekcyjne", "coding_rate", "4/5", "Lekka korekcja błędów transmisji"],
+            ["Słowo synchronizacji", "sync_word", "0x12", "Prywatna sieć zespołu (ignoruje ruch LoRaWAN)"],
+            ["Preambuła / CRC", "preamble_length", "8 sym · CRC ON", "Automatyczne odrzucanie uszkodzonych ramek"],
+            ["Moc nadawcza", "tx_power_dbm", "+14 dBm", "Wyjście PA_BOOST (możliwość zwiększenia do +20)"],
+            ["Zgodność ESP32", "esp32-mockup/config.py", "Te same parametry", "Przetestowano z jednostką ESP32 MicroPython"],
         ],
         mono_cols={1, 2},
         bold_cols={0},
-        font_size=7.7,
+        font_size=7.6,
         pad_x=4.5,
-        pad_y=2.6,
-        after_gap=9.0,
+        pad_y=2.2,
+        after_gap=7.0,
     )
 
-    y = draw_section_title(cr, MARGIN_L, y, CONTENT_W, "4.3  Radio Packet Format (bhl::SosPacket)")
+    y = draw_section_title(cr, MARGIN_L, y, CONTENT_W, "4.3  Format ramki radiowej (bhl::SosPacket)")
     y = draw_register_frame(cr, MARGIN_L, y, CONTENT_W)
 
     y = draw_table(
         cr, MARGIN_L, y,
         [44.0, 148.0, 118.0, CONTENT_W - 310.0],
-        ["Byte 0", "Enum Name", "Trigger", "Meaning"],
+        ["Bajt 0", "Nazwa w kodzie", "Wyzwalacz", "Znaczenie"],
         [
-            ["0x01", "SignalType::kSosManual", "SW1 button / key [m]", "Rescuer pressed help / locate button"],
-            ["0x02", "SignalType::kSosKinetic", "MPU-6050 / key [k]", "Hard impact, fall, or collapse tremor"],
-            ["0x03", "SignalType::kSosGas", "MQ-2 / key [g]", "High smoke or flammable gas level"],
+            ["0x01", "SignalType::kSosManual", "Przycisk SW1 / [m]", "Ratownik ręcznie wezwał pomoc / lokalizację"],
+            ["0x02", "SignalType::kSosKinetic", "MPU-6050 / [k]", "Silne uderzenie, upadek lub wstrząs zawalenia"],
+            ["0x03", "SignalType::kSosGas", "MQ-2 / [g]", "Przekroczony próg dymu lub gazu palnego"],
         ],
         mono_cols={0, 1},
         font_size=7.8,
@@ -1011,19 +1011,19 @@ def build_page_7(cr: cairo.Context, total_pages: int) -> None:
     )
     draw_text(
         cr, MARGIN_L, y,
-        "Note: In src/source/main.cpp, set kEnableLora = true to enable live LoRa polling at boot. "
-        "Next firmware revision extends this frame to broadcast full sensor readings between teammates.",
+        "Uwaga: W pliku src/source/main.cpp flaga kEnableLora = true włącza obsługę radia przy starcie. "
+        "Kolejna rewizja rozszerzy ramkę o pełną telemetrię środowiskową.",
         CONTENT_W, color=C_MUTED, size_pt=7.7, line_spacing=1.22
     )
-    draw_chrome(cr, 7, total_pages, "4. Tracking & Radio Link")
+    draw_chrome(cr, 7, total_pages, "4. Śledzenie i łączność LoRa")
 
 
 def build_page_8(cr: cairo.Context, total_pages: int) -> None:
-    """Page 8: Enclosure (from FreeCAD model) & Parts List."""
+    """Strona 8: Dokumentacja mechaniczna (FreeCAD) i spis części (BOM)."""
     y = TOP_Y
-    y = draw_chapter_title(cr, MARGIN_L, y, CONTENT_W, "5", "Enclosure & Parts List")
+    y = draw_chapter_title(cr, MARGIN_L, y, CONTENT_W, "5", "Obudowa i spis części")
 
-    y = draw_section_title(cr, MARGIN_L, y, CONTENT_W, "5.1  3D Enclosure (cad/3d/beacon2.FCStd)")
+    y = draw_section_title(cr, MARGIN_L, y, CONTENT_W, "5.1  Dokumentacja mechaniczna 3D (cad/3d/beacon2.FCStd)")
 
     cad_surf = load_cad_thumbnail()
     if cad_surf is not None:
@@ -1032,23 +1032,23 @@ def build_page_8(cr: cairo.Context, total_pages: int) -> None:
         img_w = 134.0
         draw_image_surface(
             cr, img_x, y, img_w, 140.0, cad_surf,
-            "Figure 5.1: FreeCAD model preview."
+            "Rysunek 5.1: Podgląd modelu FreeCAD."
         )
     else:
         table_w = CONTENT_W
 
     cad_rows = [
-        ["Shell Width (X)", "80.0 mm", "Main body width"],
-        ["Shell Height (Z)", "120.0 mm", "Main body height (126 mm w/ clamp)"],
-        ["Shell Depth (Y)", "30.0 mm", "33.0 mm total with back clamp"],
-        ["Front Wall / Fillet", "2 mm / R5", "5 mm rounded outer edges"],
-        ["Front Cutouts", "3 openings", "Top TFT window, center button, bottom vent"],
-        ["Top Features", "2 features", "Antenna hole + mounting clip/clamp"],
+        ["Szerokość (X)", "80,0 mm", "Szerokość głównego korpusu"],
+        ["Wysokość (Z)", "120,0 mm", "Wysokość korpusu (126 mm z klipsem)"],
+        ["Głębokość (Y)", "30,0 mm", "33,0 mm łącznie z tylnym zaczepem"],
+        ["Ścianka / Faza", "2 mm / R5", "Druk FDM z filamentu PLA / PETG"],
+        ["Otwory przednie", "3 otwory", "Okno TFT, przycisk SW1, wentylacja gazu"],
+        ["Góra i tył", "2 elementy", "Przepust anteny + klips na pas/uprząż"],
     ]
     y_tbl = draw_table(
         cr, MARGIN_L, y,
         [96.0, 76.0, table_w - 172.0],
-        ["Feature", "Size", "Details (from CAD)"],
+        ["Cecha", "Wymiar", "Szczegóły (z modelu CAD)"],
         cad_rows,
         mono_cols={1},
         bold_cols={0},
@@ -1059,30 +1059,97 @@ def build_page_8(cr: cairo.Context, total_pages: int) -> None:
     )
     y = max(y_tbl, y + 168.0)
 
-    y = draw_chapter_title(cr, MARGIN_L, y, CONTENT_W, "6", "Parts List (BOM)")
+    y = draw_chapter_title(cr, MARGIN_L, y, CONTENT_W, "6", "Spis wykorzystanych części (BOM)")
     y = draw_table(
         cr, MARGIN_L, y,
         [44.0, 122.0, 116.0, 44.0, CONTENT_W - 326.0],
-        ["Ref", "Part", "Model / Catalog ID", "Qty", "Role in TraceLink R1"],
+        ["Ozn.", "Element", "Model / ID katalogowe", "Ilość", "Rola w TraceLink R1"],
         [
-            ["A1", "Raspberry Pi Pico W", "HW-006 (RP2040)", "1", "Main controller (IMU, screen, radio)"],
-            ["U1", "LoRa 433 MHz Module", "HW-007 (SX1278)", "1", "Long-range team radio + antenna"],
-            ["U2", "2.2\" SPI TFT Screen", "DNG-16724 (ILI9341)", "1", "320×240 map trail & sensor HUD"],
-            ["U3", "6-Axis Motion Sensor", "HW-015 (MPU-6050)", "1", "Movement backtracking & impact detect"],
-            ["U4", "Smoke / Gas Sensor", "HW-016 (MQ-2)", "1", "Smoke & flammable gas sensing"],
-            ["SW1", "Push-Button", "Tactile switch", "1", "Manual help / locate trigger (GP0)"],
-            ["PWR", "Battery & Charger", "18650 + TP4056 + Boost", "1 set", "Portable off-grid power"],
-            ["CASE", "3D-Printed Enclosure", "cad/3d/beacon2.FCStd", "1", "Protective shell + belt/gear clamp"],
+            ["A1", "Raspberry Pi Pico W", "HW-006 (RP2040)", "1", "Główny mikrokontroler (IMU, ekran, radio)"],
+            ["U1", "Moduł LoRa 433 MHz", "HW-007 (SX1278)", "1", "Łączność zespołowa + antena 433 MHz"],
+            ["U2", "Ekran SPI TFT 2,2\"", "DNG-16724 (ILI9341)", "1", "Mapa trasy 320×240 i interfejs HUD"],
+            ["U3", "Czujnik ruchu 6-osiowy", "HW-015 (MPU-6050)", "1", "Zapis ścieżki powrotnej i wykrywanie upadku"],
+            ["U4", "Czujnik dymu i gazu", "HW-016 (MQ-2)", "1", "Detekcja dymu i gazów łatwopalnych"],
+            ["SW1", "Przycisk alarmowy", "Mikroswitch", "1", "Ręczny wyzwalacz SOS / lokalizacji (GP0)"],
+            ["PWR", "Zasilanie bateryjne", "18650 + TP4056 + Boost", "1 kpl.", "Przenośne zasilanie bez sieci 230 V"],
+            ["CASE", "Obudowa z druku 3D", "PLA / PETG (beacon2)", "1", "Obudowa ochronna FDM + klips na uprząż"],
+            ["BB1", "Płytka stykowa", "Breadboard", "1", "Główna płytka prototypowa i szyny zasilania"],
+            ["WIRE", "Przewody i złącza", "2,54 mm M-M / M-F", "1 kpl.", "Połączenia magistral (SPI / I2C / ADC)"],
         ],
         alignments=[Align.CENTER, Align.LEFT, Align.LEFT, Align.CENTER, Align.LEFT],
         mono_cols={0, 2, 3},
         bold_cols={1},
+        font_size=7.8,
+        pad_x=4.5,
+        pad_y=3.1,
+        after_gap=8.0,
+    )
+    draw_chrome(cr, 8, total_pages, "5–6. Obudowa i spis części")
+
+
+def build_page_9(cr: cairo.Context, total_pages: int) -> None:
+    """Strona 9: Techniki wytwórcze, montaż i przebieg pracy w terenie."""
+    y = TOP_Y
+    y = draw_chapter_title(cr, MARGIN_L, y, CONTENT_W, "7", "Techniki wytwórcze i obsługa")
+
+    y = draw_section_title(cr, MARGIN_L, y, CONTENT_W, "7.1  Wykonanie mechaniczne (druk 3D z PLA / PETG)")
+    y = draw_bullets(
+        cr, MARGIN_L, y, CONTENT_W,
+        [
+            "<b>Modelowanie CAD:</b> Obudowę zaprojektowano parametrycznie w programie FreeCAD (<tt>cad/3d/beacon2.FCStd</tt>) z wycięciami pod ekran TFT 2,2\", przycisk SW1, wentylację czujnika gazu oraz otwór na antenę 433 MHz.",
+            "<b>Technologia druku FDM:</b> Obudowa została wydrukowana w technologii FDM z filamentu <b>PLA lub PETG</b> (ścianki 2 mm, zaokrąglenia R5). PETG zapewnia wyższą odporność termiczną i udarową, natomiast PLA pozwala na szybkie prototypowanie dopasowania.",
+            "<b>Ergonomia i mocowanie:</b> Zintegrowany tylny klips (zwiększający głębokość z 30 mm do 33 mm) pozwala przypiąć urządzenie do kurtki strażackiej, uprzęży lub pasa bez zasłaniania ekranu i przycisku SOS.",
+        ],
+        size_pt=8.3,
+        gap=3.5,
+    )
+
+    y += 2.0
+    y = draw_section_title(cr, MARGIN_L, y, CONTENT_W, "7.2  Montaż elektroniczny i połączenia")
+    y = draw_bullets(
+        cr, MARGIN_L, y, CONTENT_W,
+        [
+            "<b>Projekt schematu:</b> Topologię połączeń opracowano w programie KiCad (<tt>docs/schematic_pinout.png</tt>), rozdzielając magistrale SPI0 (LoRa), SPI1 (TFT), I2C0 (IMU) oraz ADC1 (gaz).",
+            "<b>Integracja na płytce stykowej (Breadboard):</b> Podzespoły osadzono na bezlutowej <b>płytce stykowej</b> i połączono listwami goldpin 2,54 mm oraz krótkimi przewodami połączeniowymi. Krótkie linie SPI1 (&lt; 15 cm) zapewniają stabilny transfer DMA przy 10–12,5 MHz.",
+            "<b>Separacja zasilania:</b> Szyna 3,3 V (<tt>3V3_OUT</tt>, maks. 300 mA) zasila logikę, radio i IMU, natomiast grzałkę MQ-2 należy zasilać z oddzielnej linii 5 V / VSYS z zabezpieczeniem napięcia na <tt>GP27</tt>.",
+        ],
+        size_pt=8.3,
+        gap=3.5,
+    )
+
+    y += 2.0
+    y = draw_section_title(cr, MARGIN_L, y, CONTENT_W, "7.3  Oprogramowanie i weryfikacja międzyplatformowa")
+    y = draw_bullets(
+        cr, MARGIN_L, y, CONTENT_W,
+        [
+            "<b>Stos C++ (Pico SDK):</b> Firmware zbudowano w C++20 z użyciem Raspberry Pi Pico SDK i CMake (<tt>arm-none-eabi-gcc</tt>), łącząc odświeżanie ekranu przez DMA, próbkowanie IMU 500 Hz oraz obsługę przerwań <tt>DIO0</tt> radia SX1278.",
+            "<b>Testy i interoperacyjność:</b> Poprawność sterowników potwierdzono testami jednostkowymi (<tt>tests/</tt>) oraz rzeczywistą wymianą ramek 433 MHz z węzłem ESP32 w MicroPythonie (<tt>esp32-mockup/main.py</tt>).",
+        ],
+        size_pt=8.3,
+        gap=3.5,
+    )
+
+    y += 4.0
+    y = draw_section_title(cr, MARGIN_L, y, CONTENT_W, "7.4  Przebieg użycia urządzenia w akcji ratowniczej")
+    y = draw_table(
+        cr, MARGIN_L, y,
+        [44.0, 118.0, CONTENT_W - 162.0],
+        ["Krok", "Faza", "Działanie urządzenia i ratownika"],
+        [
+            ["1", "Kalibracja na wejściu", "Włączenie przed wejściem; kalibracja dryftu żyroskopu i zapis punktu (0,0)."],
+            ["2", "Marsz i monitoring", "MPU-6050 rysuje na bieżąco ścieżkę powrotną; MQ-2 i IMU monitorują zagrożenia."],
+            ["3", "Alarm SOS LoRa", "Przycisk SW1, upadek lub wykrycie dymu/gazu wysyła 3-bajtowy pakiet LoRa z ID i RSSI."],
+            ["4", "Powrót do wyjścia", "W zerowej widoczności ratownik wraca wzdłuż cyjanowego śladu do punktu (0,0)."],
+        ],
+        alignments=[Align.CENTER, Align.LEFT, Align.LEFT],
+        mono_cols={0},
+        bold_cols={1},
         font_size=7.9,
         pad_x=4.5,
-        pad_y=4.0,
-        after_gap=14.0,
+        pad_y=3.4,
+        after_gap=6.0,
     )
-    draw_chrome(cr, 8, total_pages, "5. Enclosure & Parts List")
+    draw_chrome(cr, 9, total_pages, "7. Techniki wytwórcze i obsługa")
 
 
 def generate_pdf() -> None:
@@ -1102,6 +1169,7 @@ def generate_pdf() -> None:
         build_page_6,
         build_page_7,
         build_page_8,
+        build_page_9,
     ]
     total_pages = len(builders)
     for idx, builder in enumerate(builders):
