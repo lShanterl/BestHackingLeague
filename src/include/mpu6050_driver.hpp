@@ -100,6 +100,7 @@ struct TiltDriveConfig {
     float response_exponent = 1.35F;
     float vel_smooth_tau_s = 0.0F;
     bool radial_deadzone_only = false;
+    bool invert_x = false;
 
     static constexpr TiltDriveConfig Default() { return TiltDriveConfig{}; }
 };
@@ -1061,7 +1062,7 @@ class GyroOrientationTracker {
     }
 
     void UpdateTiltDrive(float dt_s) {
-        const float kTiltX = roll_deg_;
+        const float kTiltX = drive_cfg_.invert_x ? -roll_deg_ : roll_deg_;
         const float kTiltY = -pitch_deg_;
         tilt_deg_ = std::hypot(kTiltX, kTiltY);
 

@@ -1346,7 +1346,7 @@ int main() {
     // breadboard/jumper transfers without display lockups.
     spi_cfg.baudrate_hz = 12'500'000U;
     bhl::Display tft(spi_cfg);
-    const bool kTftOk = tft.Init(bhl::Rotation::kLandscape90);
+    const bool kTftOk = tft.Init(bhl::Rotation::kLandscape270);
     if (kTftOk) {
         g_hud.Init(tft, env);
     }
@@ -1363,6 +1363,7 @@ int main() {
     drive_cfg.response_exponent = 1.5F;  // Smooth ramp right outside deadzone
     drive_cfg.vel_smooth_tau_s = 0.10F;  // Silky exponential accel/decel
     drive_cfg.radial_deadzone_only = true;
+    drive_cfg.invert_x = true;
     tracker.SetTiltDriveConfig(drive_cfg);
 
     I2cCandidate active_bus = kI2cCandidates[0];
