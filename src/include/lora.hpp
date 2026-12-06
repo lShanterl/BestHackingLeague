@@ -183,7 +183,7 @@ constexpr uint32_t BandwidthToHz(LoRaBandwidth bw) {
 }
 
 struct LoRaConfig {
-    static constexpr uint32_t kDefaultFrequencyHz = 868'000'000UL;
+    static constexpr uint32_t kDefaultFrequencyHz = 433'000'000UL;
     static constexpr uint8_t kPrivateSyncWord = 0x12U;
     static constexpr uint8_t kPublicSyncWord = 0x34U;
 
@@ -215,7 +215,7 @@ struct RxMetadata {
 // ============================================================================
 // 3. Hardware Abstraction Layer (HAL) for Raspberry Pi Pico W (RP2040)
 // ============================================================================
-// SX127x LoRa Module (868 MHz) <-> Pico W (3.3 V GPIO, SPI0):
+// SX127x LoRa Module (433 MHz) <-> Pico W (3.3 V GPIO, SPI0):
 //   - VCC  -> Pin 36 (3V3 OUT)
 //   - GND  -> Pin 23 / 28 / 38 (GND)
 //   - MISO -> GP16 (Pin 21, SPI0 RX)

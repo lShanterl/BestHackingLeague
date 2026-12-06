@@ -239,11 +239,11 @@ void TestInit868AndValidation() {
         assert(lora.ChipVersion() == 0x12U);
         assert(lora.Hal().reset_pulses == 1U);
 
-        // 868 MHz -> FRF = 0xD90000, HF band (LowFrequencyModeOn bit 3 == 0).
-        assert(lora.Hal().regs[0x06U] == 0xD9U);
-        assert(lora.Hal().regs[0x07U] == 0x00U);
+        // 433 MHz -> FRF = 0x6C4000, LF band (LowFrequencyModeOn bit 3 == 1).
+        assert(lora.Hal().regs[0x06U] == 0x6CU);
+        assert(lora.Hal().regs[0x07U] == 0x40U);
         assert(lora.Hal().regs[0x08U] == 0x00U);
-        assert((lora.Hal().regs[0x01U] & 0x88U) == 0x80U);
+        assert((lora.Hal().regs[0x01U] & 0x88U) == 0x88U);
         assert((lora.Hal().regs[0x01U] & 0x07U) == 0x01U);  // Standby
 
         // Default 14 dBm on PA_BOOST: PaConfig = 0xFC, PaDac = 0x84, Ocp = 0x31.
@@ -254,6 +254,18 @@ void TestInit868AndValidation() {
         // SF7 / 125 kHz: LDRO off, AgcAutoOn on -> RegModemConfig3 = 0x04.
         assert(lora.Hal().regs[0x26U] == 0x04U);
         assert(lora.Hal().regs[0x39U] == 0x12U);
+    }
+
+    {
+        // 868 MHz HF band -> FRF = 0xD90000, LF bit off.
+        bhl::Sx127x<MockLoraSpiHal> lora;
+        bhl::LoRaConfig cfg = bhl::LoRaConfig::Default();
+        cfg.frequency_hz = 868'000'000UL;
+        assert(lora.Init(cfg));
+        assert(lora.Hal().regs[0x06U] == 0xD9U);
+        assert(lora.Hal().regs[0x07U] == 0x00U);
+        assert(lora.Hal().regs[0x08U] == 0x00U);
+        assert((lora.Hal().regs[0x01U] & 0x88U) == 0x80U);
     }
 
     {
@@ -390,7 +402,7 @@ void TestRxSosAndMetadata() {
     assert(pkt == kExpected);
     assert(meta.crc_ok);
     assert(std::fabs(meta.snr_db - 6.0F) < 1e-4F);
-    assert(meta.rssi_dbm == -157 + (90 * 16) / 15);
+    assert(meta.rssi_dbm == -164 + (90 * 16) / 15);
     assert(lora.RxCount() == 1U);
 
     // Inject CRC error packet -> dropped.
@@ -405,11 +417,11 @@ void TestRxSosAndMetadata() {
     assert(!lora.ReceiveSos(pkt, &meta));
     assert(lora.InvalidPacketCount() == 1U);
 
-    // Current RSSI check at 868 MHz.
+    // Current RSSI check at 433 MHz.
     lora.Hal().regs[0x1BU] = 60U;
     int16_t rssi = 0;
     assert(lora.ReadCurrentRssiDbm(rssi));
-    assert(rssi == -97);
+    assert(rssi == -104);
 }
 
 void TestDio0Interrupts() {
