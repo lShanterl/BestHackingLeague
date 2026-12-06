@@ -1360,16 +1360,11 @@ int main() {
     gpio_set_dir(kSosButtonPin, GPIO_IN);
     gpio_pull_up(kSosButtonPin);
 
-    // LoRa SX1278 on SPI0 (GP16..GP20), isolated from SPI1 LCD (GP9..GP14).
-    // Uses low-power defaults (2 dBm TX, Sleep mode when idle).
+    // LoRa SX1278 on SPI0 (GP16..GP20) is lazy-initialized on first SOS press
+    // so boot and live display rendering remain completely untouched.
     constexpr int16_t kDeviceId = 0x0001;
     bhl::LoRaRadio lora(bhl::PicoLoRaSpiConfig::Default());
-    const bool kLoRaOk = lora.Init(bhl::LoRaConfig::Default());
-    if (kLoRaOk) {
-        EmitStatus("LORA_READY");
-    } else {
-        EmitStatus("LORA_INIT_FAILED");
-    }
+    bool lora_ready = false;
 
     bhl::PicoI2cConfig i2c_cfg = bhl::PicoI2cConfig::Default();
     i2c_cfg.baudrate_hz = 400'000U;
@@ -1422,9 +1417,13 @@ int main() {
     absolute_time_t sos_badge_until = get_absolute_time();
 
     auto trigger_sos = [&]() {
-        if (!kLoRaOk) {
-            EmitStatus("SOS_NO_LORA");
-            return;
+        if (!lora_ready) {
+            lora_ready = lora.Init(bhl::LoRaConfig::Default());
+            if (!lora_ready) {
+                EmitStatus("SOS_NO_LORA");
+                return;
+            }
+            EmitStatus("LORA_READY");
         }
         const bhl::SosPacket kPkt{bhl::SignalType::kManual, kDeviceId};
         if (lora.StartSendSos(kPkt, 5000U)) {
@@ -1451,7 +1450,7 @@ int main() {
             }
         }
 
-        if (kLoRaOk) {
+        if (lora_ready) {
             const auto kTxStatus = lora.PollTxDone();
             if (kTxStatus == bhl::LoRaRadio::TxStatus::kDone) {
                 EmitStatus("SOS_SENT");
@@ -1524,12 +1523,14 @@ int main() {
         }
 
         const absolute_time_t kNow = get_absolute_time();
-        if (kTftOk && absolute_time_diff_us(last_render_time, kNow) >= 16'667) {
+        constexpr int64_t kRenderPeriodUs = 100'000;  // 10 FPS
+        if (kTftOk &&
+            absolute_time_diff_us(last_render_time, kNow) >= kRenderPeriodUs) {
             const float kRenderDtS =
                 std::clamp(static_cast<float>(
                                absolute_time_diff_us(last_render_time, kNow)) *
                                1e-6F,
-                           0.0005F, 0.1F);
+                           0.0005F, 0.2F);
             last_render_time = kNow;
             g_hud.Render(tft, env, tracker.PositionM(),
                          tracker.CurrentTiltZone(),
